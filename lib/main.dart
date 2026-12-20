@@ -242,7 +242,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 MaterialPageRoute(builder: (_) => const ReportsScreen()),
               ),
             ),
-              _moduleTile(
+                        _moduleTile(
               Icons.bar_chart,
               'የፋይናንስ ሪፖርት (Financial Reports)',
               'የትርፍና ኪሳራ መግለጫ (Income Statement)',
@@ -256,7 +256,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
-
   Widget _moduleTile(IconData icon, String title, String subtitle,
       {VoidCallback? onTap}) {
     return Card(
