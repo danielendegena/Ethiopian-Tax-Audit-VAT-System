@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
-
+import 'sales_screen.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final dbHelper = DatabaseHelper();
@@ -205,7 +205,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(height: 16),
           const Text('ዋና ዋና ክፍሎች (Modules)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 10),
-          _moduleTile(Icons.point_of_sale, 'ሽያጭ መመዝገቢያ (Sales & Output VAT)', '15% VAT እና ደረሰኝ መመዝገቢያ'),
+            _moduleTile(
+            Icons.point_of_sale,
+              'የሽያጭ መዝገብ (Sales & Output VAT)',
+              '15% VAT እና ደረሰኝ መመዝገቢያ',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const SalesScreen()),
+              ),
+            ),
+
           _moduleTile(Icons.shopping_cart, 'ግዢና ወጪ (Purchases & Input VAT)', 'የግዢ VAT እና 2% Withholding ማስያ'),
           _moduleTile(Icons.receipt_long, 'የVAT ማሳወቂያ (VAT Declaration)', 'ተሰብሳቢ እና ተከፋይ VAT ማጠቃለያ'),
           _moduleTile(Icons.fact_check, 'የታክስ ኦዲት (Tax Audit Check)', 'የሂሳብ መዝገብ ትክክለኛነት መፈተሻ'),
