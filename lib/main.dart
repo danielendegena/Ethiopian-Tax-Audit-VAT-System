@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 import 'sales_screen.dart';
 import 'purchases_screen.dart';
+import 'reports_screen.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final dbHelper = DatabaseHelper();
@@ -224,13 +225,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 MaterialPageRoute(builder: (_) => const PurchasesScreen()),
               ),
             ),
-          _moduleTile(Icons.receipt_long, 'የVAT ማሳወቂያ (VAT Declaration)', 'ተሰብሳቢ እና ተከፋይ VAT ማጠቃለያ'),
-          _moduleTile(Icons.fact_check, 'የታክስ ኦዲት (Tax Audit Check)', 'የሂሳብ መዝገብ ትክክለኛነት መፈተሻ'),
-          _moduleTile(Icons.bar_chart, 'የፋይናንስ ሪፖርት (Financial Reports)', 'የትርፍና ኪሳራ መግለጫ (Income Statement)'),
-        ],
-      ),
-    );
-  }
+            _moduleTile(
+              Icons.receipt_long,
+              'የVAT ማሳወቂያ (VAT Declaration)',
+              'ተሰብሳቢ እና ተከፋይ VAT ማጠቃለያ',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ReportsScreen()),
+              ),
+            ),
+            _moduleTile(
+              Icons.fact_check,
+              'የታክስ ኦዲት ፍተሻ (Tax Audit Check)',
+              'የሂሳብ መዝገብ ትክክለኛነት መፈተሻ',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ReportsScreen()),
+              ),
+            ),
+            _moduleTile(
+              Icons.bar_chart,
+              'የፋይናንስ ሪፖርት (Financial Reports)',
+              'የትርፍና ኪሳራ መግለጫ (Income Statement)',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ReportsScreen()),
+              ),
+            ),        
     Widget _moduleTile(IconData icon, String title, String subtitle,
       {VoidCallback? onTap}) {
     return Card(
