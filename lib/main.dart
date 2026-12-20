@@ -253,9 +253,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ],
         ),
-      ),
-    );
-  }
+       );
+      }
   Widget _moduleTile(IconData icon, String title, String subtitle,
       {VoidCallback? onTap}) {
     return Card(
