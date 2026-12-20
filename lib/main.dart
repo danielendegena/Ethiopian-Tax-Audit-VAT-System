@@ -250,9 +250,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const ReportsScreen()),
-              ),
-            ),        
-    Widget _moduleTile(IconData icon, String title, String subtitle,
+               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _moduleTile(IconData icon, String title, String subtitle,
       {VoidCallback? onTap}) {
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -264,4 +270,5 @@ class _DashboardScreenState extends State<DashboardScreen> {
         onTap: onTap,
       ),
     );
-    }
+  }
+}
