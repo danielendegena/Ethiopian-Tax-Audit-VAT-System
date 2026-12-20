@@ -178,7 +178,6 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? company;
-
   @override
   void initState() {
     super.initState();
@@ -269,6 +268,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         trailing: const Icon(Icons.arrow_forward_ios, size: 16),
         onTap: onTap,
       ),
-    );
-  }
+     );
+    }
 }
