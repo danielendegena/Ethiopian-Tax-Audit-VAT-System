@@ -9,25 +9,23 @@ class SalesScreen extends StatefulWidget {
 }
 
 class _SalesScreenState extends State<SalesScreen> {
-  final DatabaseHelper _dbHelper = DatabaseHelper();
   final _formKey = GlobalKey<FormState>();
+  final _customerController = TextEditingController();
+  final _tinController = TextEditingController();
+  final _invoiceController = TextEditingController();
+  final _amountController = TextEditingController();
+  final _descController = TextEditingController();
 
-  final TextEditingController _customerNameController = TextEditingController();
-  final TextEditingController _tinController = TextEditingController();
-  final TextEditingController _invoiceNoController = TextEditingController();
-  final TextEditingController _amountController = TextEditingController();
+  String _vatType = '15%';
+  bool _applyWht = false;
+  final double _whtRate = 0.03;
 
-  DateTime _selectedDate = DateTime.now();
-  String _vatType = 'Standard 15%'; // Standard 15%, Zero-Rated 0%, Exempt
-  String _paymentMethod = 'Cash'; // Cash, Bank Transfer, Credit / Note Receivable
-  bool _applyWht = false; // 3% Withholding Tax deducted by customer
-
-  double _vatAmount = 0.0;
-  double _whtAmount = 0.0;
-  double _netReceivable = 0.0;
+  double subtotal = 0.0;
+  double vatAmount = 0.0;
+  double whtAmount = 0.0;
+  double netTotal = 0.0;
 
   List<Map<String, dynamic>> _salesList = [];
-  bool _isLoading = true;
 
   @override
   void initState() {
@@ -35,284 +33,250 @@ class _SalesScreenState extends State<SalesScreen> {
     _loadSales();
   }
 
-  void _calculateTaxes() {
-    double amount = double.tryParse(_amountController.text) ?? 0.0;
-
-    // 1. VAT Calculation
-    if (_vatType == 'Standard 15%') {
-      _vatAmount = amount * 0.15;
-    } else {
-      _vatAmount = 0.0;
-    }
-
-    // 2. Withholding Tax (3% WHT on pre-VAT amount if applicable)
-    if (_applyWht) {
-      _whtAmount = amount * 0.03;
-    } else {
-      _whtAmount = 0.0;
-    }
-
-    // 3. Net Amount Received / Note Receivable
-    _netReceivable = (amount + _vatAmount) - _whtAmount;
-    setState(() {});
+  Future<void> _loadSales() async {
+    final db = await DatabaseHelper.instance.database;
+    final data = await db.query(
+      'transactions',
+      where: 'type = ?',
+      whereArgs: ['SALE'],
+      orderBy: 'id DESC',
+    );
+    setState(() {
+      _salesList = data;
+    });
   }
 
-  Future<void> _loadSales() async {
-    setState(() => _isLoading = true);
-    final db = await _dbHelper.database;
-    try {
-      final data = await db.query('sales', orderBy: 'id DESC');
-      setState(() {
-        _salesList = data;
-      });
-    } catch (_) {
-      setState(() {
-        _salesList = [];
-      });
-    }
-    setState(() => _isLoading = false);
+  void _calculate() {
+    setState(() {
+      subtotal = double.tryParse(_amountController.text) ?? 0.0;
+      if (_vatType == '15%') {
+        vatAmount = subtotal * 0.15;
+      } else {
+        vatAmount = 0.0;
+      }
+      whtAmount = _applyWht ? (subtotal * _whtRate) : 0.0;
+      netTotal = subtotal + vatAmount - whtAmount;
+    });
   }
 
   Future<void> _saveSale() async {
     if (!_formKey.currentState!.validate()) return;
+    _calculate();
 
-    double amount = double.parse(_amountController.text);
-    String formattedDate =
-        '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
+    final db = await DatabaseHelper.instance.database;
+    final now = DateTime.now();
+    final dateStr =
+        "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
 
-    final db = await _dbHelper.database;
-    await db.insert('sales', {
-      'date': formattedDate,
-      'customer_name': _customerNameController.text.trim(),
-      'customer_tin': _tinController.text.trim(),
-      'invoice_no': _invoiceNoController.text.trim(),
-      'amount': amount,
+    await db.insert('transactions', {
+      'date': dateStr,
+      'type': 'SALE',
+      'reference': _invoiceController.text.trim(),
+      'party_name': _customerController.text.trim(),
+      'tin': _tinController.text.trim(),
+      'description': _descController.text.trim(),
+      'subtotal': subtotal,
       'vat_type': _vatType,
-      'vat_amount': _vatAmount,
-      'wht_amount': _whtAmount,
-      'total_amount': _netReceivable,
-      'payment_method': _paymentMethod,
+      'vat_amount': vatAmount,
+      'wht_rate': _applyWht ? _whtRate : 0.0,
+      'wht_amount': whtAmount,
+      'total_amount': netTotal,
+      'payment_method': 'Cash/Bank',
     });
 
-    _customerNameController.clear();
-    _tinController.clear();
-    _invoiceNoController.clear();
-    _amountController.clear();
-    setState(() {
-      _applyWht = false;
-      _vatAmount = 0.0;
-      _whtAmount = 0.0;
-      _netReceivable = 0.0;
-    });
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('ሽያጩ በተሳካ ሁኔታ ተመዝግቧል!'),
-          backgroundColor: Colors.green,
-        ),
-      );
-    }
-    _loadSales();
-  }
-
-  Future<void> _deleteSale(int id) async {
-    final db = await _dbHelper.database;
-    await db.delete('sales', where: 'id = ?', whereArgs: [id]);
-    _loadSales();
-  }
-
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _selectedDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('ሽያጩ በትክክል ተመዝግቧል! (Sale Recorded)'),
+        backgroundColor: Colors.green,
+      ),
     );
-    if (picked != null) {
-      setState(() => _selectedDate = picked);
-    }
+
+    _customerController.clear();
+    _tinController.clear();
+    _invoiceController.clear();
+    _amountController.clear();
+    _descController.clear();
+    _calculate();
+    _loadSales();
   }
 
   @override
   Widget build(BuildContext context) {
-    String dateStr =
-        '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('የሽያጭ መመዝገቢያ (Sales & VAT)'),
-        backgroundColor: Colors.teal.shade800,
+        backgroundColor: Colors.blue.shade800,
         foregroundColor: Colors.white,
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16.0),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Sales Entry Form
-            Card(
-              elevation: 3,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            Form(
+              key: _formKey,
+              child: Column(
+                children: [
+                  TextFormField(
+                    controller: _customerController,
+                    decoration: const InputDecoration(
+                      labelText: 'የደንበኛ ስም (Customer Name)',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (v) =>
+                        v == null || v.isEmpty ? 'የደንበኛ ስም ያስገቡ' : null,
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
                     children: [
-                      const Text(
-                        'አዲስ ሽያጭ ይመዝግቡ',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.teal,
+                      Expanded(
+                        child: TextFormField(
+                          controller: _tinController,
+                          decoration: const InputDecoration(
+                            labelText: 'የደንበኛ TIN',
+                            border: OutlineInputBorder(),
+                          ),
+                          keyboardType: TextInputType.number,
                         ),
                       ),
-                      const Divider(),
-                      Row(
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _invoiceController,
+                          decoration: const InputDecoration(
+                            labelText: 'የደረሰኝ ቁጥር (FS/Inv No)',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) =>
+                              v == null || v.isEmpty ? 'ደረሰኝ ቁጥር ያስገቡ' : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _descController,
+                    decoration: const InputDecoration(
+                      labelText: 'የእቃው/አገልግሎቱ ዝርዝር (Description)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _amountController,
+                    decoration: const InputDecoration(
+                      labelText: 'ከቫት በፊት ዋጋ (Subtotal - ETB)',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => _calculate(),
+                    validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0
+                        ? 'ትክክለኛ መጠን ያስገቡ'
+                        : null,
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: _vatType,
+                    decoration: const InputDecoration(
+                      labelText: 'የቫት አይነት (VAT Category)',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                          value: '15%', child: Text('15% Standard VAT')),
+                      DropdownMenuItem(
+                          value: '0%', child: Text('0% Zero-Rated (Export)')),
+                      DropdownMenuItem(
+                          value: 'EXEMPT', child: Text('VAT Exempt (ከቫት ነጻ)')),
+                    ],
+                    onChanged: (val) {
+                      setState(() {
+                        _vatType = val!;
+                        _calculate();
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    title: const Text('3% Withholding Tax ተቀንሷል?'),
+                    subtitle: const Text('ከ20,000 ብር በላይ ለሆነ ሽያጭ'),
+                    value: _applyWht,
+                    onChanged: (val) {
+                      setState(() {
+                        _applyWht = val;
+                        _calculate();
+                      });
+                    },
+                  ),
+                  Card(
+                    color: Colors.blue.shade50,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12.0),
+                      child: Column(
                         children: [
-                          Expanded(
-                            child: Text('ቀን: $dateStr',
-                                style: const TextStyle(fontWeight: FontWeight.w600)),
-                          ),
-                          TextButton.icon(
-                            onPressed: _pickDate,
-                            icon: const Icon(Icons.calendar_today, size: 18),
-                            label: const Text('ቀን ይምረጡ'),
-                          ),
+                          _row('ከቫት በፊት (Subtotal):', subtotal),
+                          _row('ቫት (VAT 15%):', vatAmount),
+                          _row('ዊዝሆልዲንግ (WHT 3%):', -whtAmount),
+                          const Divider(),
+                          _row('የተጣራ ድምር (Net Total):', netTotal, isBold: true),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      TextFormField(
-                        controller: _customerNameController,
-                        decoration: const InputDecoration(
-                          labelText: 'የደንበኛ ስም (Customer Name)',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        validator: (v) =>
-                            (v == null || v.trim().isEmpty) ? 'የደንበኛ ስም ያስገቡ' : null,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _saveSale,
+                      icon: const Icon(Icons.save),
+                      label: const Text('ሽያጭ መዝግብ (Save Sale)'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.blue.shade800,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              controller: _tinController,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'TIN ቁጥር (ካለ)',
-                                border: OutlineInputBorder(),
-                                isDense: true,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _invoiceNoController,
-                              decoration: const InputDecoration(
-                                labelText: 'የደረሰኝ ቁጥር (Invoice/FS No)',
-                                border: OutlineInputBorder(),
-                                isDense: true,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        controller: _amountController,
-                        keyboardType:
-                            const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'የሽያጭ መጠን ከVAT በፊት (Pre-VAT Amount ETB)',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        onChanged: (_) => _calculateTaxes(),
-                        validator: (v) {
-                          if (v == null || v.isEmpty) return 'መጠን ያስገቡ';
-                          if (double.tryParse(v) == null || double.parse(v) <= 0) {
-                            return 'ትክክለኛ ቁጥር ያስገቡ';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        value: _vatType,
-                        decoration: const InputDecoration(
-                          labelText: 'የVAT አይነት (VAT Category)',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: ['Standard 15%', 'Zero-Rated 0%', 'Exempt']
-                            .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            _vatType = v;
-                            _calculateTaxes();
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        value: _paymentMethod,
-                        decoration: const InputDecoration(
-                          labelText: 'የክፍያ ሁኔታ (Payment Method)',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: [
-                          'Cash',
-                          'Bank Transfer',
-                          'Credit / Note Receivable'
-                        ]
-                            .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                            .toList(),
-                        : ListView.builder(
-shrinkWrap: true,
-physics: const NeverScrollableScrollPhysics(),
-itemCount: _salesList.length,
-itemBuilder: (context, index) {
-final item = _salesList[index];
-return Card(
-child: ListTile(
-title: Text(
-'${item['customer_name']} (${item['payment_method']})',
-style: const TextStyle(
-fontWeight: FontWeight.bold),
-),
-subtitle: Text(
-'ቀን: ${item['date']} | ${item['vat_type']}\nVAT: ${(item['vat_amount'] as num).toStringAsFixed(2)} | WHT: ${(item['wht_amount'] as num).toStringAsFixed(2)}',
-),
-trailing: Row(
-mainAxisSize: MainAxisSize.min,
-children: [
-Text(
-'${(item['total_amount'] as num).toStringAsFixed(2)}\nETB',
-textAlign: TextAlign.right,
-style: const TextStyle(
-fontWeight: FontWeight.bold,
-color: Colors.teal),
-),
-IconButton(
-icon: const Icon(Icons.delete,
-color: Colors.red, size: 20),
-onPressed: () =>
-_deleteSale(item['id'] as int),
-),
-],
-),
-),
-);
-},
-),
-],
-),
-),
-);
-}
-}
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              'የቅርብ ጊዜ ሽያጮች (Recent Sales)',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const Divider(),
+            ListView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: _salesList.length,
+              itemBuilder: (context, index) {
+                final item = _salesList[index];
+                return Card(
+                  child: ListTile(
+                    title: Text('${item['party_name']} (${item['reference']})'),
+                    subtitle: Text(
+                        'ቀን: ${item['date']} | VAT: ${item['vat_amount']} ETB'),
+                    trailing: Text(
+                      '${(item['total_amount'] as num).toStringAsFixed(2)} ETB',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, color: Colors.green),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(String label, double amount, {bool isBold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+        
