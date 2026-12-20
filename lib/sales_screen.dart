@@ -49,11 +49,7 @@ class _SalesScreenState extends State<SalesScreen> {
   void _calculate() {
     setState(() {
       subtotal = double.tryParse(_amountController.text) ?? 0.0;
-      if (_vatType == '15%') {
-        vatAmount = subtotal * 0.15;
-      } else {
-        vatAmount = 0.0;
-      }
+      vatAmount = _vatType == '15%' ? subtotal * 0.15 : 0.0;
       whtAmount = _applyWht ? (subtotal * _whtRate) : 0.0;
       netTotal = subtotal + vatAmount - whtAmount;
     });
@@ -279,4 +275,5 @@ class _SalesScreenState extends State<SalesScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-        
+          Text(label,
+              style: TextStyle(
