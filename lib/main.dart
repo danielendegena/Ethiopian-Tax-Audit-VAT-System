@@ -243,14 +243,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 MaterialPageRoute(builder: (_) => const ReportsScreen()),
               ),
             ),
-            _moduleTile(
+              _moduleTile(
               Icons.bar_chart,
               'የፋይናንስ ሪፖርት (Financial Reports)',
               'የትርፍና ኪሳራ መግለጫ (Income Statement)',
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const ReportsScreen()),
-               ),
+              ),
             ),
           ],
         ),
