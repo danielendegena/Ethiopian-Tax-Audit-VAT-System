@@ -96,8 +96,7 @@ class _SalesScreenState extends State<SalesScreen> {
     _calculate();
     _loadSales();
   }
-
-  @override
+    @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
@@ -211,7 +210,7 @@ class _SalesScreenState extends State<SalesScreen> {
                 child: Column(
                   children: [
                     _summaryRow('Subtotal:', subtotal),
-                    _summaryRow('VAT (${_vatType}):', vatAmount),
+                    _summaryRow('VAT ($_vatType):', vatAmount),
                     _summaryRow('3% WHT ተቀናሽ:', -whtAmount),
                     const Divider(),
                     _summaryRow('የተጣራ ጠቅላላ (Net Total):', netTotal, isBold: true),
