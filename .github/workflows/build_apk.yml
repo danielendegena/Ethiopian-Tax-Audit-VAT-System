@@ -26,7 +26,7 @@ jobs:
 
       - name: Generate Android files & Fix SDK 35
         run: |
-          flutter create .
+          flutter create --project-name ethiopian_tax_audit_vat_system .
           if [ -f android/app/build.gradle ]; then
             sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' android/app/build.gradle
             sed -i 's/compileSdk flutter.compileSdkVersion/compileSdk 35/g' android/app/build.gradle
