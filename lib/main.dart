@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'database_helper.dart';
 import 'sales_screen.dart';
 import 'purchases_screen.dart';
+import 'payroll_screen.dart';
 import 'reports_screen.dart';
 
 void main() async {
@@ -19,68 +20,138 @@ class EtTaxAccountingApp extends StatelessWidget {
       title: 'ET Tax & IFRS Accounting',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF00695C)),
         useMaterial3: true,
       ),
-      home: const MainDashboardScreen(),
+      home: const MainDashboard(),
     );
   }
 }
 
-class MainDashboardScreen extends StatefulWidget {
-  const MainDashboardScreen({super.key});
+class MainDashboard extends StatefulWidget {
+  const MainDashboard({super.key});
 
   @override
-  State<MainDashboardScreen> createState() => _MainDashboardScreenState();
+  State<MainDashboard> createState() => _MainDashboardState();
 }
 
-class _MainDashboardScreenState extends State<MainDashboardScreen> {
-  Map<String, dynamic>? _company;
-  bool _isLoading = true;
+class _MainDashboardState extends State<MainDashboard> {
+  String companyName = 'Setup Company Profile';
+  String tinNumber = 'No TIN Set';
+  String taxpayerCategory = 'Category A';
 
   @override
   void initState() {
     super.initState();
-    _loadCompany();
+    _loadCompanyInfo();
   }
 
-  Future<void> _loadCompany() async {
-    final company = await DatabaseHelper.instance.getCompany();
-    setState(() {
-      _company = company;
-      _isLoading = false;
-    });
+  Future<void> _loadCompanyInfo() async {
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final List<Map<String, dynamic>> company = await db.query('company', limit: 1);
+      if (company.isNotEmpty) {
+        setState(() {
+          companyName = company.first['name'] ?? 'Setup Company Profile';
+          tinNumber = company.first['tin'] ?? 'No TIN Set';
+          taxpayerCategory = company.first['category'] ?? 'Category A';
+        });
+      }
+    } catch (_) {}
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
+  void _openCompanySetupDialog() {
+    final nameController = TextEditingController(
+      text: companyName == 'Setup Company Profile' ? '' : companyName,
+    );
+    final tinController = TextEditingController(
+      text: tinNumber == 'No TIN Set' ? '' : tinNumber,
+    );
+    String selectedCategory = taxpayerCategory;
 
-    if (_company == null) {
-      return CompanySetupScreen(onSaved: _loadCompany);
-    }
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_company!['name'] ?? 'ET Tax Accounting'),
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings),
-            tooltip: 'Company Settings',
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => CompanySetupScreen(
-                    existingCompany: _company,
-                    onSaved: _loadCompany,
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('የድርጅት መረጃ (Company Setup)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'የድርጅቱ ስም (Company Name)',
+                    border: OutlineInputBorder(),
                   ),
                 ),
-              );
-            },
+                const SizedBox(height: 12),
+                TextField(
+                  controller: tinController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'TIN ቁጥር (10 Digits)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: selectedCategory,
+                  decoration: const InputDecoration(
+                    labelText: 'የግብር ከፋይ ደረጃ (Category)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: ['Category A', 'Category B']
+                      .map((cat) => DropdownMenuItem(value: cat, child: Text(cat)))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setDialogState(() => selectedCategory = val);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('ይቅር (Cancel)'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final db = await DatabaseHelper.instance.database;
+                await db.delete('company');
+                await db.insert('company', {
+                  'name': nameController.text.trim(),
+                  'tin': tinController.text.trim(),
+                  'category': selectedCategory,
+                });
+                if (mounted) {
+                  Navigator.pop(context);
+                  _loadCompanyInfo();
+                }
+              },
+              child: const Text('አስቀምጥ (Save)'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+    @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('ET Tax & VAT System'),
+        backgroundColor: Theme.of(context).colorScheme.primary,
+        foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.business),
+            tooltip: 'Company Setup',
+            onPressed: _openCompanySetupDialog,
           ),
         ],
       ),
@@ -91,20 +162,16 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
           children: [
             Card(
               elevation: 2,
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'TIN: ${_company!['tin']}  |  Category: ${_company!['category']}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'VAT Registered: ${_company!['vat_registered'] == 1 ? "Yes (15%)" : "No"}',
-                    ),
-                  ],
+              child: ListTile(
+                leading: const CircleAvatar(child: Icon(Icons.account_balance)),
+                title: Text(
+                  companyName,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text('TIN: $tinNumber  |  $taxpayerCategory'),
+                trailing: IconButton(
+                  icon: const Icon(Icons.edit),
+                  onPressed: _openCompanySetupDialog,
                 ),
               ),
             ),
@@ -116,43 +183,43 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
                 mainAxisSpacing: 12,
                 children: [
                   _buildMenuCard(
-                    title: 'Sales & Revenue',
-                    subtitle: '15% VAT, 0%, Exempt & 3% WHT',
+                    title: 'ሽያጭ (Sales & VAT)',
+                    subtitle: '15% VAT, 0%, Exempt & WHT',
                     icon: Icons.point_of_sale,
-                    color: Colors.green,
+                    color: Colors.green.shade700,
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const SalesScreen()),
+                      MaterialPageRoute(builder: (_) => SalesScreen()),
                     ),
                   ),
                   _buildMenuCard(
-                    title: 'Purchases & Assets',
-                    subtitle: 'Expenses, WHT (3%/30%) & Fixed Assets',
+                    title: 'ግዢ እና ወጪ (Purchases)',
+                    subtitle: 'Expenses, 3% / 30% WHT',
                     icon: Icons.shopping_cart,
-                    color: Colors.orange,
+                    color: Colors.orange.shade800,
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const PurchasesScreen()),
+                      MaterialPageRoute(builder: (_) => PurchasesScreen()),
                     ),
                   ),
                   _buildMenuCard(
-                    title: 'Payroll & Pension',
-                    subtitle: 'Income Tax (>2,000 ETB) & 7%/11%',
+                    title: 'ደመወዝ እና ጡረታ (Payroll)',
+                    subtitle: 'Income Tax, 7% & 11% Pension',
                     icon: Icons.people,
-                    color: Colors.blue,
+                    color: Colors.blue.shade700,
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const PayrollScreen()),
+                      MaterialPageRoute(builder: (_) => PayrollScreen()),
                     ),
                   ),
                   _buildMenuCard(
-                    title: 'Tax & IFRS Reports',
-                    subtitle: 'VAT/WHT Audits & 4 IFRS Statements',
-                    icon: Icons.analytics,
-                    color: Colors.purple,
+                    title: 'ኦዲት እና ሪፖርቶች (Reports)',
+                    subtitle: 'VAT, WHT & 4 IFRS Statements',
+                    icon: Icons.assessment,
+                    color: Colors.purple.shade700,
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const ReportsScreen()),
+                      MaterialPageRoute(builder: (_) => ReportsScreen()),
                     ),
                   ),
                 ],
@@ -178,15 +245,11 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
         elevation: 3,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         child: Padding(
-          padding: const EdgeInsets.all(14.0),
+          padding: const EdgeInsets.all(16.0),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              CircleAvatar(
-                radius: 26,
-                backgroundColor: color.withOpacity(0.15),
-                child: Icon(icon, size: 28, color: color),
-              ),
+              Icon(icon, size: 42, color: color),
               const SizedBox(height: 12),
               Text(
                 title,
@@ -197,7 +260,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
               Text(
                 subtitle,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11, color: Colors.grey[700]),
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
               ),
             ],
           ),
@@ -207,165 +270,3 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
   }
 }
 
-// --- COMPANY SETUP SCREEN (CATEGORY A & B) ---
-class CompanySetupScreen extends StatefulWidget {
-  final Map<String, dynamic>? existingCompany;
-  final VoidCallback onSaved;
-
-  const CompanySetupScreen({
-    super.key,
-    this.existingCompany,
-    required this.onSaved,
-  });
-
-  @override
-  State<CompanySetupScreen> createState() => _CompanySetupScreenState();
-}
-
-class _CompanySetupScreenState extends State<CompanySetupScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final _nameController = TextEditingController();
-  final _tinController = TextEditingController();
-  final _capitalController = TextEditingController(text: '0');
-  String _category = 'Category A';
-  bool _vatRegistered = true;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.existingCompany != null) {
-      _nameController.text = widget.existingCompany!['name'] ?? '';
-      _tinController.text = widget.existingCompany!['tin'] ?? '';
-      _category = widget.existingCompany!['category'] ?? 'Category A';
-      _vatRegistered = (widget.existingCompany!['vat_registered'] ?? 1) == 1;
-    }
-  }
-
-  Future<void> _saveCompany() async {
-    if (!_formKey.currentState!.validate()) return;
-
-    await DatabaseHelper.instance.saveCompany({
-      'name': _nameController.text.trim(),
-      'tin': _tinController.text.trim(),
-      'category': _category,
-      'vat_registered': _vatRegistered ? 1 : 0,
-      'opening_capital': double.tryParse(_capitalController.text) ?? 0.0,
-    });
-
-    widget.onSaved();
-    if (mounted && Navigator.canPop(context)) {
-      Navigator.pop(context);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Company & Tax Profile Setup')),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Form(
-          key: _formKey,
-          child: ListView(
-            children: [
-              TextFormField(
-                controller: _nameController,
-                decoration: const InputDecoration(
-                  labelText: 'Business / Company Name',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (v) => v == null || v.isEmpty ? 'Enter company name' : null,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _tinController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'TIN Number (10 Digits)',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (v) => v == null || v.isEmpty ? 'Enter TIN' : null,
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                value: _category,
-                decoration: const InputDecoration(
-                  labelText: 'Taxpayer Category',
-                  border: OutlineInputBorder(),
-                ),
-                items: const [
-                  DropdownMenuItem(
-                    value: 'Category A',
-                    child: Text('Category A (Turnover >= 2,000,000 ETB)'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'Category B',
-                    child: Text('Category B (Turnover < 2,000,000 ETB)'),
-                  ),
-                ],
-                onChanged: (val) => setState(() => _category = val!),
-              ),
-              child: ListView(
-children: [
-TextField(
-controller: _empNameController,
-decoration: const InputDecoration(
-labelText: 'Employee Full Name',
-border: OutlineInputBorder(),
-),
-),
-const SizedBox(height: 12),
-TextField(
-controller: basicSalaryController,
-keyboardType: TextInputType.number,
-decoration: const InputDecoration(
-labelText: 'Basic Salary (ETB)',
-border: OutlineInputBorder(),
-),
-onChanged: () => _calculatePayroll(),
-),
-const SizedBox(height: 12),
-TextField(
-controller: allowanceController,
-keyboardType: TextInputType.number,
-decoration: const InputDecoration(
-labelText: 'Taxable Allowance (ETB)',
-border: OutlineInputBorder(),
-),
-onChanged: () => _calculatePayroll(),
-),
-const SizedBox(height: 16),
-Card(
-color: Colors.blue.shade50,
-child: Padding(
-padding: const EdgeInsets.all(16.0),
-child: Column(
-crossAxisAlignment: CrossAxisAlignment.start,
-children: [
-Text('Income Tax (Payable): ${_incomeTax.toStringAsFixed(2)} ETB'),
-Text('Employee Pension (7%): ${_empPension.toStringAsFixed(2)} ETB'),
-Text('Employer Pension (11%): ${_employerPension.toStringAsFixed(2)} ETB'),
-const Divider(),
-Text(
-'Net Salary Paid: ${_netPay.toStringAsFixed(2)} ETB',
-style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-),
-],
-),
-),
-),
-const SizedBox(height: 16),
-ElevatedButton.icon(
-onPressed: _recordPayroll,
-icon: const Icon(Icons.check_circle),
-label: const Text('Post Payroll to Ledger'),
-style: ElevatedButton.styleFrom(
-padding: const EdgeInsets.symmetric(vertical: 14),
-),
-),
-],
-),
-),
-);
-}
-}
