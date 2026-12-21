@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'database_helper.dart';
 import 'maintain_screen.dart';
 import 'accounting_tasks_screen.dart';
@@ -6,6 +8,13 @@ import 'reports_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Windows ላይ SQLite እንዲሰራ ይህ የግድ ያስፈልጋል
+  if (Platform.isWindows || Platform.isLinux) {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  }
+
   await DatabaseHelper.instance.database;
   runApp(const EtPeachtreeApp());
 }
