@@ -52,7 +52,6 @@ class DatabaseHelper {
   }
 
   Future _createDB(Database db, int version) async {
-    // የተስተካከለው የ company ሠንጠረዥ (ሁሉንም የ UI ኮለምኖች ያካተተ)
     await db.execute('''
       CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -127,8 +126,7 @@ class DatabaseHelper {
         reorder_level REAL DEFAULT 5.0
       )
     ''');
-
-    await db.execute('''
+        await db.execute('''
       CREATE TABLE transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         tx_date TEXT NOT NULL,
@@ -174,6 +172,77 @@ class DatabaseHelper {
         net_pay REAL NOT NULL
       )
     ''');
+
+    await db.execute('''
+      CREATE TABLE fixed_assets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_code TEXT UNIQUE NOT NULL,
+        asset_name TEXT NOT NULL,
+        asset_category TEXT NOT NULL,
+        purchase_date TEXT NOT NULL,
+        cost REAL NOT NULL,
+        depreciation_rate REAL NOT NULL,
+        accumulated_depreciation REAL DEFAULT 0.0
+      )
+    ''');
+
+    await _seedDefaultAccounts(db);
+  }
+
+  Future<void> _seedDefaultAccounts(Database db) async {
+    final accounts = [
+      {'account_code': '1010', 'account_name': 'Cash on Hand', 'account_type': 'Asset', 'ifrs_category': 'Current Assets', 'normal_balance': 'Debit'},
+      {'account_code': '1020', 'account_name': 'Cash at Bank', 'account_type': 'Asset', 'ifrs_category': 'Current Assets', 'normal_balance': 'Debit'},
+      {'account_code': '1100', 'account_name': 'Accounts Receivable', 'account_type': 'Asset', 'ifrs_category': 'Current Assets', 'normal_balance': 'Debit'},
+      {'account_code': '1200', 'account_name': 'Inventory', 'account_type': 'Asset', 'ifrs_category': 'Current Assets', 'normal_balance': 'Debit'},
+      {'account_code': '1300', 'account_name': 'VAT Receivable (Input VAT)', 'account_type': 'Asset', 'ifrs_category': 'Current Assets', 'normal_balance': 'Debit'},
+      {'account_code': '1310', 'account_name': 'Withholding Tax Receivable', 'account_type': 'Asset', 'ifrs_category': 'Current Assets', 'normal_balance': 'Debit'},
+      {'account_code': '1500', 'account_name': 'Property, Plant & Equipment', 'account_type': 'Asset', 'ifrs_category': 'Non-Current Assets', 'normal_balance': 'Debit'},
+      {'account_code': '1590', 'account_name': 'Accumulated Depreciation', 'account_type': 'Asset', 'ifrs_category': 'Non-Current Assets', 'normal_balance': 'Credit'},
+      {'account_code': '2010', 'account_name': 'Accounts Payable', 'account_type': 'Liability', 'ifrs_category': 'Current Liabilities', 'normal_balance': 'Credit'},
+      {'account_code': '2100', 'account_name': 'VAT Payable (Output VAT)', 'account_type': 'Liability', 'ifrs_category': 'Current Liabilities', 'normal_balance': 'Credit'},
+      {'account_code': '2110', 'account_name': 'Withholding Tax Payable', 'account_type': 'Liability', 'ifrs_category': 'Current Liabilities', 'normal_balance': 'Credit'},
+      {'account_code': '2120', 'account_name': 'Employee Income Tax Payable', 'account_type': 'Liability', 'ifrs_category': 'Current Liabilities', 'normal_balance': 'Credit'},
+      {'account_code': '2130', 'account_name': 'Pension Payable (7% + 11%)', 'account_type': 'Liability', 'ifrs_category': 'Current Liabilities', 'normal_balance': 'Credit'},
+      {'account_code': '2200', 'account_name': 'Salaries Payable', 'account_type': 'Liability', 'ifrs_category': 'Current Liabilities', 'normal_balance': 'Credit'},
+      {'account_code': '3010', 'account_name': 'Owner Capital / Share Capital', 'account_type': 'Equity', 'ifrs_category': 'Equity', 'normal_balance': 'Credit'},
+      {'account_code': '3020', 'account_name': 'Retained Earnings', 'account_type': 'Equity', 'ifrs_category': 'Equity', 'normal_balance': 'Credit'},
+      {'account_code': '4010', 'account_name': 'Sales Revenue', 'account_type': 'Revenue', 'ifrs_category': 'Revenue', 'normal_balance': 'Credit'},
+      {'account_code': '4020', 'account_name': 'Service Revenue', 'account_type': 'Revenue', 'ifrs_category': 'Revenue', 'normal_balance': 'Credit'},
+      {'account_code': '5010', 'account_name': 'Cost of Goods Sold', 'account_type': 'Expense', 'ifrs_category': 'Cost of Sales', 'normal_balance': 'Debit'},
+      {'account_code': '6010', 'account_name': 'Salaries & Wages Expense', 'account_type': 'Expense', 'ifrs_category': 'Operating Expenses', 'normal_balance': 'Debit'},
+      {'account_code': '6020', 'account_name': 'Employer Pension Expense (11%)', 'account_type': 'Expense', 'ifrs_category': 'Operating Expenses', 'normal_balance': 'Debit'},
+      {'account_code': '6030', 'account_name': 'Depreciation Expense', 'account_type': 'Expense', 'ifrs_category': 'Operating Expenses', 'normal_balance': 'Debit'},
+      {'account_code': '6040', 'account_name': 'General & Admin Expense', 'account_type': 'Expense', 'ifrs_category': 'Operating Expenses', 'normal_balance': 'Debit'},
+    ];
+
+    for (final acc in accounts) {
+      await db.insert('chart_of_accounts', acc, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
+  Future<int> postJournalLine({
+    required String entryDate,
+    required int fiscalYear,
+    required int fiscalMonth,
+    required String referenceNo,
+    required String description,
+    required String accountCode,
+    double debit = 0.0,
+    double credit = 0.0,
+    required String sourceModule,
+  }) async {
+    final db = await database;
+    return await db.insert('journal_entries', {
+      'entry_date': entryDate,
+      'fiscal_year': fiscalYear,
+      'fiscal_month': fiscalMonth,
+      'reference_no': referenceNo,
+      'description': description,
+      'account_code': accountCode,
+      'debit': debit,
+      'credit': credit,
+      'source_module': sourceModule,
+    });
   }
 }
-
