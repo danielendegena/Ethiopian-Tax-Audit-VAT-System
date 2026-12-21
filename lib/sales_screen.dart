@@ -17,6 +17,7 @@ class _SalesScreenState extends State<SalesScreen> {
   final _descController = TextEditingController();
 
   String _vatType = '15%';
+  String _paymentMethod = 'Bank Transfer';
   bool _applyWht = false;
   final double _whtRate = 0.03;
 
@@ -37,13 +38,11 @@ class _SalesScreenState extends State<SalesScreen> {
     final db = await DatabaseHelper.instance.database;
     final data = await db.query(
       'transactions',
-      where: 'type = ?',
+      where: 'tx_type = ?',
       whereArgs: ['SALE'],
       orderBy: 'id DESC',
     );
-    setState(() {
-      _salesList = data;
-    });
+    setState(() => _salesList = data);
   }
 
   void _calculate() {
@@ -63,27 +62,72 @@ class _SalesScreenState extends State<SalesScreen> {
     final now = DateTime.now();
     final dateStr =
         "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
+    final inv = _invoiceController.text.trim();
+    final customer = _customerController.text.trim();
 
     await db.insert('transactions', {
-      'date': dateStr,
-      'type': 'SALE',
-      'reference': _invoiceController.text.trim(),
-      'party_name': _customerController.text.trim(),
-      'tin': _tinController.text.trim(),
-      'description': _descController.text.trim(),
-      'subtotal': subtotal,
+      'tx_date': dateStr,
+      'fiscal_year': now.year,
+      'fiscal_month': now.month,
+      'tx_type': 'SALE',
+      'supply_category': _descController.text.trim().isEmpty
+          ? 'Sales'
+          : _descController.text.trim(),
       'vat_type': _vatType,
+      'invoice_no': inv,
+      'counterparty_name': customer,
+      'counterparty_tin': _tinController.text.trim(),
+      'has_valid_license': 1,
+      'taxable_amount': subtotal,
       'vat_amount': vatAmount,
-      'wht_rate': _applyWht ? _whtRate : 0.0,
       'wht_amount': whtAmount,
-      'total_amount': netTotal,
-      'payment_method': 'Cash/Bank',
+      'net_total': netTotal,
+      'payment_method': _paymentMethod,
     });
+
+    // Peachtree Double-Entry Auto-Posting
+    String debitAcc = _paymentMethod == 'Credit / Note Receivable' ? '1100' : '1020';
+    await DatabaseHelper.instance.postJournalLine(
+      date: dateStr,
+      refNo: inv,
+      description: 'Sale to $customer',
+      accountCode: debitAcc,
+      debit: netTotal,
+      sourceModule: 'SALES',
+    );
+    if (whtAmount > 0) {
+      await DatabaseHelper.instance.postJournalLine(
+        date: dateStr,
+        refNo: inv,
+        description: '3% WHT Receivable - $customer',
+        accountCode: '1310',
+        debit: whtAmount,
+        sourceModule: 'SALES',
+      );
+    }
+    await DatabaseHelper.instance.postJournalLine(
+      date: dateStr,
+      refNo: inv,
+      description: 'Sales Revenue - $customer',
+      accountCode: '4010',
+      credit: subtotal,
+      sourceModule: 'SALES',
+    );
+    if (vatAmount > 0) {
+      await DatabaseHelper.instance.postJournalLine(
+        date: dateStr,
+        refNo: inv,
+        description: 'Output VAT 15% - $customer',
+        accountCode: '2100',
+        credit: vatAmount,
+        sourceModule: 'SALES',
+      );
+    }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('ሽያጩ በትክክል ተመዝግቧል! (Sale Recorded)'),
+        content: Text('ሽያጩ እና የሂሳብ መዝገቡ (Journal) በትክክል ተመዝግቧል!'),
         backgroundColor: Colors.green,
       ),
     );
@@ -96,7 +140,7 @@ class _SalesScreenState extends State<SalesScreen> {
     _calculate();
     _loadSales();
   }
-    @override
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
@@ -171,26 +215,50 @@ class _SalesScreenState extends State<SalesScreen> {
                         v == null || v.isEmpty ? 'መጠን ያስገቡ' : null,
                   ),
                   const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    value: _vatType,
-                    decoration: const InputDecoration(
-                      labelText: 'የVAT አይነት (VAT Category)',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                          value: '15%', child: Text('15% Standard VAT')),
-                      DropdownMenuItem(
-                          value: '0%', child: Text('0% Zero-Rated')),
-                      DropdownMenuItem(
-                          value: 'Exempt', child: Text('VAT Exempt (ከVAT ነፃ)')),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: _vatType,
+                          decoration: const InputDecoration(
+                            labelText: 'የVAT አይነት',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: '15%', child: Text('15% VAT')),
+                            DropdownMenuItem(value: '0%', child: Text('0% Zero-Rated')),
+                            DropdownMenuItem(value: 'Exempt', child: Text('Exempt')),
+                          ],
+                          onChanged: (val) {
+                            if (val != null) {
+                              setState(() => _vatType = val);
+                              _calculate();
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: _paymentMethod,
+                          decoration: const InputDecoration(
+                            labelText: 'አከፋፈል',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                                value: 'Bank Transfer',
+                                child: Text('Cash / Bank')),
+                            DropdownMenuItem(
+                                value: 'Credit / Note Receivable',
+                                child: Text('Credit / Note')),
+                          ],
+                          onChanged: (val) {
+                            if (val != null) setState(() => _paymentMethod = val);
+                          },
+                        ),
+                      ),
                     ],
-                    onChanged: (val) {
-                      if (val != null) {
-                        setState(() => _vatType = val);
-                        _calculate();
-                      }
-                    },
                   ),
                   SwitchListTile(
                     title: const Text('3% Withholding Tax (WHT) ተቀንሷል?'),
@@ -244,11 +312,11 @@ class _SalesScreenState extends State<SalesScreen> {
                 return Card(
                   child: ListTile(
                     title: Text(
-                        "${item['party_name']} (Inv: ${item['reference']})"),
+                        "${item['counterparty_name']} (Inv: ${item['invoice_no']})"),
                     subtitle: Text(
-                        "Date: ${item['date']} | VAT: ${item['vat_amount']}"),
+                        "Date: ${item['tx_date']} | VAT: ${item['vat_amount']}"),
                     trailing: Text(
-                      "${item['total_amount']} ETB",
+                      "${item['net_total']} ETB",
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ),
