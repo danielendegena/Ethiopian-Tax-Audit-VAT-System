@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 
@@ -9,8 +10,39 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB('et_tax_audit_v2.db');
+    _database = await _initDB('et_peachtree_erp_v3.db');
     return _database!;
+  }
+
+  Future<String> getDatabaseFilePath() async {
+    final dbPath = await getDatabasesPath();
+    return join(dbPath, 'et_peachtree_erp_v3.db');
+  }
+
+  Future<String> backupDatabase() async {
+    final srcPath = await getDatabaseFilePath();
+    final backupPath = '$srcPath.backup';
+    final srcFile = File(srcPath);
+    if (await srcFile.exists()) {
+      await srcFile.copy(backupPath);
+    }
+    return backupPath;
+  }
+
+  Future<bool> restoreDatabase() async {
+    final destPath = await getDatabaseFilePath();
+    final backupPath = '$destPath.backup';
+    final backupFile = File(backupPath);
+    if (await backupFile.exists()) {
+      if (_database != null) {
+        await _database!.close();
+        _database = null;
+      }
+      await backupFile.copy(destPath);
+      await database;
+      return true;
+    }
+    return false;
   }
 
   Future<Database> _initDB(String filePath) async {
@@ -30,6 +62,13 @@ class DatabaseHelper {
         entity_type TEXT NOT NULL,
         fiscal_year_start TEXT NOT NULL,
         capital REAL DEFAULT 0.0
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
       )
     ''');
 
@@ -55,6 +94,32 @@ class DatabaseHelper {
         debit REAL DEFAULT 0.0,
         credit REAL DEFAULT 0.0,
         source_module TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE parties (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        party_type TEXT NOT NULL,
+        name TEXT NOT NULL,
+        tin TEXT,
+        phone TEXT,
+        address TEXT,
+        has_valid_license INTEGER DEFAULT 1,
+        credit_limit REAL DEFAULT 0.0
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE inventory (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_code TEXT UNIQUE NOT NULL,
+        item_name TEXT NOT NULL,
+        unit TEXT DEFAULT 'Pcs',
+        cost_price REAL DEFAULT 0.0,
+        selling_price REAL DEFAULT 0.0,
+        qty_on_hand REAL DEFAULT 0.0,
+        reorder_level REAL DEFAULT 5.0
       )
     ''');
 
@@ -88,6 +153,12 @@ class DatabaseHelper {
         employee_name TEXT NOT NULL,
         employee_tin TEXT,
         basic_salary REAL NOT NULL,
+        transport_non_tax REAL DEFAULT 0.0,
+        per_diem_non_tax REAL DEFAULT 0.0,
+        medical_uniform_non_tax REAL DEFAULT 0.0,
+        housing_allowance REAL DEFAULT 0.0,
+        position_allowance REAL DEFAULT 0.0,
+        bonus_commission REAL DEFAULT 0.0,
         taxable_allowance REAL DEFAULT 0.0,
         non_taxable_allowance REAL DEFAULT 0.0,
         overtime REAL DEFAULT 0.0,
@@ -108,6 +179,19 @@ class DatabaseHelper {
         acquisition_date TEXT NOT NULL,
         cost REAL NOT NULL,
         accumulated_dep REAL DEFAULT 0.0
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE bank_reconciliations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        rec_date TEXT NOT NULL,
+        statement_balance REAL NOT NULL,
+        book_balance REAL NOT NULL,
+        deposits_in_transit REAL DEFAULT 0.0,
+        outstanding_checks REAL DEFAULT 0.0,
+        bank_charges REAL DEFAULT 0.0,
+        adjusted_balance REAL NOT NULL
       )
     ''');
 
@@ -133,10 +217,11 @@ class DatabaseHelper {
       {'code': '3020', 'name': 'Retained Earnings', 'type': 'Equity', 'ifrs': 'Equity', 'bal': 'Credit'},
       {'code': '4010', 'name': 'Sales Revenue', 'type': 'Revenue', 'ifrs': 'Revenue', 'bal': 'Credit'},
       {'code': '5010', 'name': 'Cost of Goods Sold / Purchases', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
-      {'code': '5100', 'name': 'Salaries & Wages Expense', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
+      {'code': '5100', 'name': 'Salaries & Allowances Expense', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
       {'code': '5110', 'name': 'Employer Pension Expense (11%)', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
       {'code': '5200', 'name': 'General & Operating Expenses', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
       {'code': '5300', 'name': 'Depreciation Expense', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
+      {'code': '5400', 'name': 'Bank Service Charges', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
     ];
 
     for (var acc in defaultAccounts) {
@@ -146,7 +231,7 @@ class DatabaseHelper {
         'account_type': acc['type'],
         'ifrs_category': acc['ifrs'],
         'normal_balance': acc['bal'],
-      });
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
   }
 
