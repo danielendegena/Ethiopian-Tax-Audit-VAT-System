@@ -221,23 +221,28 @@ class DatabaseHelper {
     }
   }
 
-  Future<int> postJournalLine({
-    required String entryDate,
-    required int fiscalYear,
-    required int fiscalMonth,
-    required String referenceNo,
+    Future<int> postJournalLine({
+    String? date,
+    String? entryDate,
+    int? fiscalYear,
+    int? fiscalMonth,
+    String? referenceNo,
+    String? refNo,
     required String description,
     required String accountCode,
     double debit = 0.0,
     double credit = 0.0,
-    required String sourceModule,
+    String sourceModule = 'General',
   }) async {
     final db = await database;
+    final finalDate = date ?? entryDate ?? DateTime.now().toIso8601String().split('T')[0];
+    final parsedDate = DateTime.tryParse(finalDate) ?? DateTime.now();
+
     return await db.insert('journal_entries', {
-      'entry_date': entryDate,
-      'fiscal_year': fiscalYear,
-      'fiscal_month': fiscalMonth,
-      'reference_no': referenceNo,
+      'entry_date': finalDate,
+      'fiscal_year': fiscalYear ?? parsedDate.year,
+      'fiscal_month': fiscalMonth ?? parsedDate.month,
+      'reference_no': referenceNo ?? refNo ?? 'REF-${DateTime.now().millisecondsSinceEpoch}',
       'description': description,
       'account_code': accountCode,
       'debit': debit,
@@ -246,3 +251,4 @@ class DatabaseHelper {
     });
   }
 }
+
