@@ -45,7 +45,6 @@ class AppStartupRouter extends StatefulWidget {
   @override
   State<AppStartupRouter> createState() => _AppStartupRouterState();
 }
-
 class _AppStartupRouterState extends State<AppStartupRouter> {
   bool _isLoading = true;
   bool _isActivated = false;
@@ -87,13 +86,12 @@ class _AppStartupRouterState extends State<AppStartupRouter> {
         body: Center(child: CircularProgressIndicator()),
       );
     }
-        if (!_isActivated) {
+    if (!_isActivated) {
       return ActivationScreen(
         nextScreen: _hasCompany
             ? const MainDashboardScreen()
             : const CompanySetupScreen(),
       );
-        }
     }
     if (!_hasCompany) {
       return const CompanySetupScreen();
@@ -101,7 +99,6 @@ class _AppStartupRouterState extends State<AppStartupRouter> {
     return const MainDashboardScreen();
   }
 }
-
 class CompanySetupScreen extends StatefulWidget {
   const CompanySetupScreen({super.key});
 
