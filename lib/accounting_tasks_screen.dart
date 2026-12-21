@@ -647,12 +647,12 @@ class _YearEndClosingTabState extends State<YearEndClosingTab> {
     try {
       final result = await FilePicker.pickFiles(type: FileType.any);
 
-      if (result == null || result.files.single.path == null) {
+      if (result == null || result.isEmpty.single.path == null) {
         setState(() => _isBusy = false);
         return;
       }
 
-      final pickedFile = File(result.files.single.path!);
+      final pickedFile = File(result.single.path!);
       if (!pickedFile.path.endsWith('.db')) {
         throw 'እባክዎ ትክክለኛ የ .db Backup ፋይል ይምረጡ!';
       }
