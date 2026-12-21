@@ -645,7 +645,7 @@ class _YearEndClosingTabState extends State<YearEndClosingTab> {
   Future<void> _restoreDatabase() async {
     setState(() => _isBusy = true);
     try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.any);
+      final result = await FilePicker.pickFiles(type: FileType.any);
 
       if (result == null || result.files.single.path == null) {
         setState(() => _isBusy = false);
