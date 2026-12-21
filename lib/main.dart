@@ -238,37 +238,67 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
   void initState() {
     super.initState();
     if (widget.existingData != null) {
-      _nameCtrl.text = widget.existingData!['name'] ?? '';
-      _tinCtrl.text = widget.existingData!['tin'] ?? '';
-      _vatRegCtrl.text = widget.existingData!['vat_number'] ?? '';
-      _addressCtrl.text = widget.existingData!['address'] ?? '';
-      _category = widget.existingData!['taxpayer_category'] ?? 'Category A';
-      _businessType = widget.existingData!['business_type'] ?? 'Service';
+      _nameCtrl.text = widget.existingData!['name']?.toString() ?? '';
+      _tinCtrl.text = widget.existingData!['tin']?.toString() ?? '';
+      _vatRegCtrl.text = widget.existingData!['vat_number']?.toString() ?? '';
+      _addressCtrl.text = widget.existingData!['address']?.toString() ?? '';
+      _category = widget.existingData!['taxpayer_category']?.toString() ?? 'Category A';
+      _businessType = widget.existingData!['business_type']?.toString() ?? 'Service';
+    }
+  }
+
+  Future<void> _ensureCompanyColumns(dynamic db) async {
+    final tableInfo = await db.rawQuery('PRAGMA table_info(company)');
+    final existingCols = tableInfo.map((row) => row['name'].toString()).toSet();
+
+    if (!existingCols.contains('vat_number')) {
+      await db.execute('ALTER TABLE company ADD COLUMN vat_number TEXT');
+    }
+    if (!existingCols.contains('address')) {
+      await db.execute('ALTER TABLE company ADD COLUMN address TEXT');
+    }
+    if (!existingCols.contains('business_type')) {
+      await db.execute('ALTER TABLE company ADD COLUMN business_type TEXT');
+    }
+    if (!existingCols.contains('taxpayer_category')) {
+      await db.execute('ALTER TABLE company ADD COLUMN taxpayer_category TEXT');
+    }
+    if (!existingCols.contains('is_vat_registered')) {
+      await db.execute('ALTER TABLE company ADD COLUMN is_vat_registered INTEGER DEFAULT 0');
     }
   }
 
   Future<void> _saveCompany() async {
     if (!_formKey.currentState!.validate()) return;
-    final db = await DatabaseHelper.instance.database;
-    final vatText = _vatRegCtrl.text.trim();
+    try {
+      final db = await DatabaseHelper.instance.database;
+      await _ensureCompanyColumns(db);
 
-    final data = {
-      'name': _nameCtrl.text.trim(),
-      'tin': _tinCtrl.text.trim(),
-      'vat_number': vatText,
-      'address': _addressCtrl.text.trim(),
-      'taxpayer_category': _category,
-      'business_type': _businessType,
-      'is_vat_registered': vatText.isNotEmpty ? 1 : 0,
-    };
+      final vatText = _vatRegCtrl.text.trim();
+      final data = {
+        'name': _nameCtrl.text.trim(),
+        'tin': _tinCtrl.text.trim(),
+        'vat_number': vatText,
+        'address': _addressCtrl.text.trim(),
+        'taxpayer_category': _category,
+        'business_type': _businessType,
+        'is_vat_registered': vatText.isNotEmpty ? 1 : 0,
+      };
 
-    if (widget.existingData == null) {
-      await db.insert('company', data);
-    } else {
-      await db.update('company', data,
-          where: 'id = ?', whereArgs: [widget.existingData!['id']]);
+      if (widget.existingData == null) {
+        await db.insert('company', data);
+      } else {
+        await db.update('company', data,
+            where: 'id = ?', whereArgs: [widget.existingData!['id']]);
+      }
+      widget.onSaved();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ስህተት ተፈጥሯል: $e'), backgroundColor: Colors.red),
+        );
+      }
     }
-    widget.onSaved();
   }
 
   @override
@@ -358,4 +388,3 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
     );
   }
 }
-
