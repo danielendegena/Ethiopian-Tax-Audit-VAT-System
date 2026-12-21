@@ -281,37 +281,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
               color: Colors.teal.shade50,
               child: Column(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: ['Monthly', 'Annual', 'Multi-Year'].map((type) {
-                      final isSelected = _periodType == type;
-                      return ChoiceChip(
-                        label: Text(
-                          type == 'Monthly'
-                              ? 'ወርሃዊ (Monthly)'
-                        children: [
-const Text(
-'4. Statement of Cash Flows',
-style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.indigo),
+               Row(
+  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+  children: [
+    ChoiceChip(
+      label: const Text('Monthly'), // የመጀመሪያው ምርጫ ስም
+      selected: _selectedPeriod == 'Monthly', // እዚህ ጋር የራስህን variable ተጠቀም
+      onSelected: (bool selected) {
+        setState(() {
+          _selectedPeriod = 'Monthly';
+        });
+      },
+    ),
+    ChoiceChip(
+      label: const Text('Annual'), // ሁለተኛው ምርጫ ስም
+      selected: _selectedPeriod == 'Annual',
+      onSelected: (bool selected) {
+        setState(() {
+          _selectedPeriod = 'Annual';
+        });
+      },
+    ),
+  ],
 ),
-const Divider(),
-_buildRow('ከስራ እንቅስቃሴ (Operating Activities)', (_reportData['netIncome'] ?? 0) + (_reportData['depreciation'] ?? 0)),
-_buildRow('ከኢንቨስትመንት እንቅስቃሴ (Investing - Fixed Assets)', -(_reportData['netFixedAssets'] ?? 0)),
-_buildRow('ከፋይናንስ እንቅስቃሴ (Financing - Capital & Loans)', (_reportData['initialCapital'] ?? 0) + (_reportData['nonCurrentLiabilities'] ?? 0)),
-const Divider(),
-_buildRow('የመጨረሻ የጥሬ ገንዘብ ሚዛን (Ending Cash Balance)', _reportData['cashBalance'] ?? 0, isBold: true, color: Colors.teal.shade800),
-],
-),
-),
-),
-],
-),
-],
-),
-),
-],
-),
-),
-);
-}
-                                                                      }
+                  
