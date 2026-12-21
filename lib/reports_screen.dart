@@ -45,48 +45,60 @@ class _ReportsScreenState extends State<ReportsScreen> {
     double assetCost = 0, deprec = 0, cap = 0;
 
     try {
-      final sales = await db.query('sales', where: 'date >= ? AND date <= ?', whereArgs: [startDate, endDate]);
-      for (var s in sales) {
-        double amt = (s['amount'] as num?)?.toDouble() ?? 0.0;
-        String vt = (s['vat_type'] as String?) ?? 'Standard 15%';
-        double v = (s['vat_amount'] as num?)?.toDouble() ?? 0.0;
-        double w = (s['wht_amount'] as num?)?.toDouble() ?? 0.0;
-        String pm = (s['payment_method'] as String?) ?? 'Cash';
-        if (vt == 'Standard 15%') { taxSales += amt; outVat += v; }
-        else if (vt == 'Zero-Rated 0%') { zeroSales += amt; }
-        else { exemptSales += amt; }
-        whtRec += w;
-        if (pm.toLowerCase().contains('credit') || pm.toLowerCase().contains('note')) noteRec += (amt + v - w);
+      final txs = await db.query(
+        'transactions',
+        where: 'tx_date >= ? AND tx_date <= ?',
+        whereArgs: [startDate, endDate],
+      );
+      for (var t in txs) {
+        String type = (t['tx_type'] as String?) ?? '';
+        double amt = (t['taxable_amount'] as num?)?.toDouble() ?? 0.0;
+        String vt = (t['vat_type'] as String?) ?? '15%';
+        double v = (t['vat_amount'] as num?)?.toDouble() ?? 0.0;
+        double w = (t['wht_amount'] as num?)?.toDouble() ?? 0.0;
+        String pm = (t['payment_method'] as String?) ?? '';
+        String cat = (t['supply_category'] as String?) ?? '';
+
+        if (type == 'SALE') {
+          if (vt.contains('15')) { taxSales += amt; outVat += v; }
+          else if (vt.contains('0')) { zeroSales += amt; }
+          else { exemptSales += amt; }
+          whtRec += w;
+          if (pm.toLowerCase().contains('credit') || pm.toLowerCase().contains('note')) {
+            noteRec += (amt + v - w);
+          }
+        } else if (type == 'PURCHASE') {
+          if (cat == 'Operating Expense') { opExp += amt; }
+          else { purchases += amt; }
+          inVat += v;
+          whtPay += w;
+        }
       }
     } catch (_) {}
 
     try {
-      final purch = await db.query('purchases', where: 'date >= ? AND date <= ?', whereArgs: [startDate, endDate]);
-      for (var p in purch) {
-        double amt = (p['amount'] as num?)?.toDouble() ?? 0.0;
-        if ((p['category'] as String?) == 'Operating Expense') opExp += amt;
-        else purchases += amt;
-        inVat += (p['vat_amount'] as num?)?.toDouble() ?? 0.0;
-        whtPay += (p['wht_amount'] as num?)?.toDouble() ?? 0.0;
-      }
-    } catch (_) {}
-
-    try {
-      final pays = await db.query('payroll', where: 'date >= ? AND date <= ?', whereArgs: [startDate, endDate]);
+      final pays = await db.query(
+        'payroll_runs',
+        where: 'pay_date >= ? AND pay_date <= ?',
+        whereArgs: [startDate, endDate],
+      );
       for (var pay in pays) {
-        grossSal += (pay['gross_salary'] as num?)?.toDouble() ?? 0.0;
-        empPension += (pay['employer_pension'] as num?)?.toDouble() ?? 0.0;
+        grossSal += (pay['gross_pay'] as num?)?.toDouble() ?? 0.0;
+        empPension += (pay['employer_pension_11'] as num?)?.toDouble() ?? 0.0;
         payTax += (pay['income_tax'] as num?)?.toDouble() ?? 0.0;
-        penPay += ((pay['employee_pension'] as num?)?.toDouble() ?? 0.0) + ((pay['employer_pension'] as num?)?.toDouble() ?? 0.0);
+        penPay += ((pay['employee_pension_7'] as num?)?.toDouble() ?? 0.0) +
+            ((pay['employer_pension_11'] as num?)?.toDouble() ?? 0.0);
       }
     } catch (_) {}
 
     try {
       final assets = await db.query('fixed_assets');
-      double frac = _periodType == 'Monthly' ? (1 / 12) : (_periodType == 'Multi-Year' ? (_endYear - _startYear + 1).clamp(1, 20).toDouble() : 1.0);
+      double frac = _periodType == 'Monthly'
+          ? (1 / 12)
+          : (_periodType == 'Multi-Year' ? (_endYear - _startYear + 1).clamp(1, 20).toDouble() : 1.0);
       for (var a in assets) {
         double c = (a['cost'] as num?)?.toDouble() ?? 0.0;
-        double r = (a['depreciation_rate'] as num?)?.toDouble() ?? 0.20;
+        double r = ((a['rate_percent'] as num?)?.toDouble() ?? 20.0) / 100.0;
         assetCost += c;
         deprec += (c * r * frac);
       }
@@ -96,7 +108,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final comp = await db.query('company', limit: 1);
       if (comp.isNotEmpty) {
         cap = (comp.first['capital'] as num?)?.toDouble() ?? 0.0;
-        longLoan = (comp.first['long_term_loan'] as num?)?.toDouble() ?? 0.0;
       }
     } catch (_) {}
 
@@ -123,7 +134,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       _isLoading = false;
     });
   }
-    @override
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('የታክስ ኦዲት እና IFRS ሪፖርቶች'), backgroundColor: Colors.purple.shade800, foregroundColor: Colors.white),
@@ -228,3 +239,4 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 }
+
