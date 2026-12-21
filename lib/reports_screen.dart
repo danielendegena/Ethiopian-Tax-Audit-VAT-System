@@ -121,10 +121,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
       );
       for (var pay in payrolls) {
         totalGrossSalary += (pay['gross_salary'] as num?)?.toDouble() ?? 0.0;
-        totalEmployerPension += (pay['employer_pension'] as num?)?.toDouble() ?? 0.0;
-        totalPayrollTaxPayable += (pay['income_tax'] as num?)?.toDouble() ?? 0.0;
-        totalPensionPayable += ((pay['employee_pension'] as num?)?.toDouble() ?? 0.0) +
-            ((pay['employer_pension'] as num?)?.toDouble() ?? 0.0);
+        totalEmployerPension +=
+            (pay['employer_pension'] as num?)?.toDouble() ?? 0.0;
+        totalPayrollTaxPayable +=
+            (pay['income_tax'] as num?)?.toDouble() ?? 0.0;
+        totalPensionPayable +=
+            ((pay['employee_pension'] as num?)?.toDouble() ?? 0.0) +
+                ((pay['employer_pension'] as num?)?.toDouble() ?? 0.0);
       }
     } catch (_) {}
 
@@ -133,8 +136,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     try {
       final assets = await db.query('fixed_assets');
-      int yearsCount = _periodType == 'Multi-Year' ? (_endYear - _startYear + 1).clamp(1, 20) : 1;
-      double fraction = _periodType == 'Monthly' ? (1 / 12) : yearsCount.toDouble();
+      int yearsCount = _periodType == 'Multi-Year'
+          ? (_endYear - _startYear + 1).clamp(1, 20)
+          : 1;
+      double fraction =
+          _periodType == 'Monthly' ? (1 / 12) : yearsCount.toDouble();
 
       for (var a in assets) {
         double cost = (a['cost'] as num?)?.toDouble() ?? 0.0;
@@ -149,33 +155,35 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final comp = await db.query('company', limit: 1);
       if (comp.isNotEmpty) {
         initialCapital = (comp.first['capital'] as num?)?.toDouble() ?? 0.0;
-        nonCurrentLiabilities = (comp.first['long_term_loan'] as num?)?.toDouble() ?? 0.0;
+        nonCurrentLiabilities =
+            (comp.first['long_term_loan'] as num?)?.toDouble() ?? 0.0;
       }
     } catch (_) {}
 
     double totalRevenue = totalTaxableSales + zeroRatedSales + exemptSales;
     double netVatPayable = outputVat - inputVat;
-    double endingInventory = 0.0;
-    double costOfGoodsSold = (totalPurchases - endingInventory).clamp(0, double.infinity);
-    double grossProfit = totalRevenue - costOfGoodsSold;
-    double totalExpenses = operatingExpenses + totalGrossSalary + totalEmployerPension + totalDepreciation;
-    double profitBeforeTax = grossProfit - totalExpenses;
-    double businessProfitTax = profitBeforeTax > 0 ? profitBeforeTax * 0.30 : 0.0;
-    double netIncome = profitBeforeTax - businessProfitTax;
+    double totalExpenses = operatingExpenses +
+        totalGrossSalary +
+        totalEmployerPension +
+        totalDepreciation;
+    double grossProfit = totalRevenue - totalPurchases;
+    double netProfit = grossProfit - totalExpenses;
 
-    double netFixedAssets = (totalFixedAssetsCost - totalDepreciation).clamp(0, double.infinity);
-    double totalReceivables = noteReceivable + whtReceivable;
-    double currentLiabilities = (netVatPayable > 0 ? netVatPayable : 0) +
-        whtPayable +
-        totalPayrollTaxPayable +
-        totalPensionPayable +
-        businessProfitTax;
-
-    double endingEquity = initialCapital + netIncome;
-    double totalLiabilitiesAndEquity = nonCurrentLiabilities + currentLiabilities + endingEquity;
-    double cashBalance = totalLiabilitiesAndEquity - netFixedAssets - totalReceivables - endingInventory;
-    double totalCurrentAssets = totalReceivables + endingInventory + cashBalance;
+    double netFixedAssets =
+        (totalFixedAssetsCost - totalDepreciation).clamp(0.0, double.infinity);
+    double cashAndBank = (initialCapital +
+            totalRevenue -
+            totalPurchases -
+            operatingExpenses -
+            noteReceivable)
+        .clamp(0.0, double.infinity);
+    double totalCurrentAssets = cashAndBank + noteReceivable + whtReceivable;
     double totalAssets = netFixedAssets + totalCurrentAssets;
+
+    double vatLiability = netVatPayable > 0 ? netVatPayable : 0.0;
+    double totalCurrentLiabilities =
+        vatLiability + whtPayable + totalPayrollTaxPayable + totalPensionPayable;
+    double totalEquity = initialCapital + netProfit;
 
     setState(() {
       _reportData = {
@@ -188,120 +196,122 @@ class _ReportsScreenState extends State<ReportsScreen> {
         'netVatPayable': netVatPayable,
         'whtReceivable': whtReceivable,
         'whtPayable': whtPayable,
-        'costOfGoodsSold': costOfGoodsSold,
+        'totalPurchases': totalPurchases,
         'grossProfit': grossProfit,
         'operatingExpenses': operatingExpenses,
-        'salaryAndPension': totalGrossSalary + totalEmployerPension,
-        'depreciation': totalDepreciation,
-        'profitBeforeTax': profitBeforeTax,
-        'businessProfitTax': businessProfitTax,
-        'netIncome': netIncome,
-        'initialCapital': initialCapital,
-        'endingEquity': endingEquity,
+        'totalGrossSalary': totalGrossSalary,
+        'totalEmployerPension': totalEmployerPension,
+        'totalDepreciation': totalDepreciation,
+        'netProfit': netProfit,
         'netFixedAssets': netFixedAssets,
-        'totalReceivables': totalReceivables,
-        'endingInventory': endingInventory,
-        'cashBalance': cashBalance,
+        'cashAndBank': cashAndBank,
+        'noteReceivable': noteReceivable,
         'totalCurrentAssets': totalCurrentAssets,
         'totalAssets': totalAssets,
         'nonCurrentLiabilities': nonCurrentLiabilities,
-        'currentLiabilities': currentLiabilities,
-        'totalLiabilitiesAndEquity': totalLiabilitiesAndEquity,
+        'vatLiability': vatLiability,
+        'totalPayrollTaxPayable': totalPayrollTaxPayable,
+        'totalPensionPayable': totalPensionPayable,
+        'totalCurrentLiabilities': totalCurrentLiabilities,
+        'initialCapital': initialCapital,
+        'totalEquity': totalEquity,
       };
       _isLoading = false;
     });
   }
 
-  Widget _buildRow(String label, double amount, {bool isBold = false, Color? color}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5.0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-                fontSize: isBold ? 14.5 : 13.5,
-                color: color,
-              ),
-            ),
-          ),
-          Text(
-            '${amount.toStringAsFixed(2)} ETB',
-            style: TextStyle(
-              fontWeight: isBold ? FontWeight.bold : FontWeight.w500,
-              fontSize: isBold ? 14.5 : 13.5,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSectionHeader(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8.0, bottom: 4.0),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.bold,
-          color: Colors.indigo.shade700,
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('የግብር ኦዲት እና IFRS ሪፖርቶች'),
-          backgroundColor: Colors.teal.shade800,
-          foregroundColor: Colors.white,
-          bottom: const TabBar(
-            labelColor: Colors.white,
-            unselectedLabelColor: Colors.white70,
-            indicatorColor: Colors.amber,
-            tabs: [
-              Tab(text: 'VAT & 3% WHT Audit'),
-              Tab(text: '4ቱ IFRS Statements'),
-            ],
-          ),
-        ),
-        body: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              color: Colors.teal.shade50,
-              child: Column(
-                children: [
-               Row(
-  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-  children: [
-    ChoiceChip(
-      label: const Text('Monthly'), // የመጀመሪያው ምርጫ ስም
-      selected: _selectedPeriod == 'Monthly', // እዚህ ጋር የራስህን variable ተጠቀም
-      onSelected: (bool selected) {
-        setState(() {
-          _selectedPeriod = 'Monthly';
-        });
-      },
-    ),
-    ChoiceChip(
-      label: const Text('Annual'), // ሁለተኛው ምርጫ ስም
-      selected: _selectedPeriod == 'Annual',
-      onSelected: (bool selected) {
-        setState(() {
-          _selectedPeriod = 'Annual';
-        });
-      },
-    ),
-  ],
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('የታክስ ኦዲት እና IFRS ሪፖርቶች'),
+        backgroundColor: Colors.purple.shade800,
+        foregroundColor: Colors.white,
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12.0),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: ['Monthly', 'Annual', 'Multi-Year'].map((period) {
+                    return ChoiceChip(
+                      label: Text(period),
+                      selected: _periodType == period,
+                      onSelected: (bool selected) {
+                        if (selected) {
+                          setState(() => _periodType = period);
+                          _loadReportData();
+                        }
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 8),
+                if (_periodType == 'Monthly')
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      DropdownButton<int>(
+                        value: _selectedMonth,
+                        items: List.generate(12, (i) => i + 1)
+                            .map((m) => DropdownMenuItem(
+                                value: m, child: Text('ወር $m (Month $m)')))
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() => _selectedMonth = val);
+                            _loadReportData();
+                          }
+                        },
+                      ),
+                      const SizedBox(width: 16),
+                      DropdownButton<int>(
+                        value: _selectedYear,
+                        items: List.generate(10, (i) => DateTime.now().year - 5 + i)
+                            .map((y) =>
+                                DropdownMenuItem(value: y, child: Text('$y')))
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() => _selectedYear = val);
+                            _loadReportData();
+                          }
+                        },
+                      ),
+                    ],
+                  )
+                else if (_periodType == 'Annual')
+                  DropdownButton<int>(
+                    ),
 ),
-                  
+);
+}
+Widget _row(String label, dynamic value, {bool isBold = false}) {
+double amount = (value as num?)?.toDouble() ?? 0.0;
+return Padding(
+padding: const EdgeInsets.symmetric(vertical: 3.0),
+child: Row(
+mainAxisAlignment: MainAxisAlignment.spaceBetween,
+children: [
+Expanded(
+child: Text(
+label,
+style: TextStyle(
+fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+),
+),
+),
+Text(
+'${amount.toStringAsFixed(2)} ETB',
+style: TextStyle(
+fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+),
+),
+],
+),
+);
+}
+}
