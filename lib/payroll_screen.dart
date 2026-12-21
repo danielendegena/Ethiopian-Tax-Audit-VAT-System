@@ -10,33 +10,61 @@ class PayrollScreen extends StatefulWidget {
 
 class _PayrollScreenState extends State<PayrollScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _nameController = TextEditingController();
-  final _tinController = TextEditingController();
-  final _basicSalaryController = TextEditingController();
-  final _taxableAllowanceController = TextEditingController(text: '0');
-  final _nonTaxableAllowanceController = TextEditingController(text: '0');
-  final _otherDeductionController = TextEditingController(text: '0');
+  final _nameCtrl = TextEditingController();
+  final _tinCtrl = TextEditingController();
+  final _basicCtrl = TextEditingController();
+  final _transportCtrl = TextEditingController(text: '0');
+  final _perDiemCtrl = TextEditingController(text: '0');
+  final _medUniformCtrl = TextEditingController(text: '0');
+  final _housingCtrl = TextEditingController(text: '0');
+  final _positionCtrl = TextEditingController(text: '0');
+  final _bonusCtrl = TextEditingController(text: '0');
+  final _overtimeCtrl = TextEditingController(text: '0');
+  final _deductionCtrl = TextEditingController(text: '0');
 
-  double basicSalary = 0.0;
-  double taxableAllowance = 0.0;
-  double nonTaxableAllowance = 0.0;
-  double grossSalary = 0.0;
-  double taxableIncome = 0.0;
-  double incomeTax = 0.0;
-  double employeePension = 0.0;
-  double employerPension = 0.0;
-  double otherDeduction = 0.0;
-  double netPay = 0.0;
+  List<Map<String, dynamic>> _savedEmployees = [];
+
+  double basic = 0, exemptTrans = 0, taxableTrans = 0, perDiem = 0, medUni = 0;
+  double housing = 0, position = 0, bonus = 0, overtime = 0, otherDed = 0;
+  double totalNonTaxable = 0, totalTaxableAllow = 0, grossPay = 0, taxableIncome = 0;
+  double incomeTax = 0, empPen7 = 0, compPen11 = 0, netPay = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedEmployees();
+  }
+
+  Future<void> _loadSavedEmployees() async {
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final list = await db.query('employees', orderBy: 'emp_name ASC');
+      setState(() => _savedEmployees = list);
+    } catch (_) {}
+  }
 
   void _calculatePayroll() {
     setState(() {
-      basicSalary = double.tryParse(_basicSalaryController.text) ?? 0.0;
-      taxableAllowance = double.tryParse(_taxableAllowanceController.text) ?? 0.0;
-      nonTaxableAllowance = double.tryParse(_nonTaxableAllowanceController.text) ?? 0.0;
-      otherDeduction = double.tryParse(_otherDeductionController.text) ?? 0.0;
+      basic = double.tryParse(_basicCtrl.text) ?? 0.0;
+      double rawTrans = double.tryParse(_transportCtrl.text) ?? 0.0;
+      perDiem = double.tryParse(_perDiemCtrl.text) ?? 0.0;
+      medUni = double.tryParse(_medUniformCtrl.text) ?? 0.0;
+      housing = double.tryParse(_housingCtrl.text) ?? 0.0;
+      position = double.tryParse(_positionCtrl.text) ?? 0.0;
+      bonus = double.tryParse(_bonusCtrl.text) ?? 0.0;
+      overtime = double.tryParse(_overtimeCtrl.text) ?? 0.0;
+      otherDed = double.tryParse(_deductionCtrl.text) ?? 0.0;
 
-      grossSalary = basicSalary + taxableAllowance + nonTaxableAllowance;
-      taxableIncome = basicSalary + taxableAllowance;
+      // Ethiopian Tax Law: Transport exempt up to 2,200 ETB or 25% of basic salary
+      double maxExemptTrans = (basic * 0.25) < 2200.0 ? (basic * 0.25) : 2200.0;
+      if (basic > 0 && maxExemptTrans < 600.0) maxExemptTrans = 600.0;
+      exemptTrans = rawTrans <= maxExemptTrans ? rawTrans : maxExemptTrans;
+      taxableTrans = rawTrans > maxExemptTrans ? (rawTrans - maxExemptTrans) : 0.0;
+
+      totalNonTaxable = exemptTrans + perDiem + medUni;
+      totalTaxableAllow = taxableTrans + housing + position + bonus + overtime;
+      grossPay = basic + totalNonTaxable + totalTaxableAllow;
+      taxableIncome = basic + totalTaxableAllow;
 
       if (taxableIncome <= 2000) {
         incomeTax = 0.0;
@@ -52,9 +80,9 @@ class _PayrollScreenState extends State<PayrollScreen> {
         incomeTax = (taxableIncome * 0.35) - 2050;
       }
 
-      employeePension = basicSalary * 0.07;
-      employerPension = basicSalary * 0.11;
-      netPay = grossSalary - incomeTax - employeePension - otherDeduction;
+      empPen7 = basic * 0.07;
+      compPen11 = basic * 0.11;
+      netPay = grossPay - incomeTax - empPen7 - otherDed;
     });
   }
 
@@ -65,7 +93,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
     final db = await DatabaseHelper.instance.database;
     final now = DateTime.now();
     final dateStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
-    final empName = _nameController.text.trim();
+    final empName = _nameCtrl.text.trim();
     final ref = 'PAY-${now.millisecondsSinceEpoch.toString().substring(7)}';
 
     await db.insert('payroll_runs', {
@@ -73,188 +101,127 @@ class _PayrollScreenState extends State<PayrollScreen> {
       'fiscal_year': now.year,
       'fiscal_month': now.month,
       'employee_name': empName,
-      'employee_tin': _tinController.text.trim(),
-      'basic_salary': basicSalary,
-      'taxable_allowance': taxableAllowance,
-      'non_taxable_allowance': nonTaxableAllowance,
-      'overtime': 0.0,
-      'gross_pay': grossSalary,
+      'employee_tin': _tinCtrl.text.trim(),
+      'basic_salary': basic,
+      'transport_non_tax': exemptTrans,
+      'per_diem_non_tax': perDiem,
+      'medical_uniform_non_tax': medUni,
+      'housing_allowance': housing,
+      'position_allowance': position,
+      'bonus_commission': bonus,
+      'taxable_allowance': totalTaxableAllow,
+      'non_taxable_allowance': totalNonTaxable,
+      'overtime': overtime,
+      'gross_pay': grossPay,
       'income_tax': incomeTax,
-      'employee_pension_7': employeePension,
-      'employer_pension_11': employerPension,
+      'employee_pension_7': empPen7,
+      'employer_pension_11': compPen11,
       'net_pay': netPay,
     });
 
-    // Peachtree Double-Entry Auto-Posting
-    await DatabaseHelper.instance.postJournalLine(
-      date: dateStr,
-      refNo: ref,
-      description: 'Salary Expense - $empName',
-      accountCode: '5100',
-      debit: grossSalary,
-      sourceModule: 'PAYROLL',
-    );
-    await DatabaseHelper.instance.postJournalLine(
-      date: dateStr,
-      refNo: ref,
-      description: 'Employer Pension 11% - $empName',
-      accountCode: '5110',
-      debit: employerPension,
-      sourceModule: 'PAYROLL',
-    );
+    await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: ref, description: 'Gross Salary & Allow - $empName', accountCode: '5100', debit: grossPay, sourceModule: 'PAYROLL');
+    await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: ref, description: 'Employer Pension 11% - $empName', accountCode: '5110', debit: compPen11, sourceModule: 'PAYROLL');
     if (incomeTax > 0) {
-      await DatabaseHelper.instance.postJournalLine(
-        date: dateStr,
-        refNo: ref,
-        description: 'Income Tax Payable - $empName',
-        accountCode: '2120',
-        credit: incomeTax,
-        sourceModule: 'PAYROLL',
-      );
+      await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: ref, description: 'Income Tax Payable - $empName', accountCode: '2120', credit: incomeTax, sourceModule: 'PAYROLL');
     }
-    if ((employeePension + employerPension) > 0) {
-      await DatabaseHelper.instance.postJournalLine(
-        date: dateStr,
-        refNo: ref,
-        description: 'Pension Payable 18% - $empName',
-        accountCode: '2130',
-        credit: employeePension + employerPension,
-        sourceModule: 'PAYROLL',
-      );
+    if ((empPen7 + compPen11) > 0) {
+      await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: ref, description: 'Pension Payable 18% - $empName', accountCode: '2130', credit: empPen7 + compPen11, sourceModule: 'PAYROLL');
     }
-    await DatabaseHelper.instance.postJournalLine(
-      date: dateStr,
-      refNo: ref,
-      description: 'Net Salary Paid - $empName',
-      accountCode: '1020',
-      credit: netPay + otherDeduction,
-      sourceModule: 'PAYROLL',
-    );
+    await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: ref, description: 'Net Salary Paid - $empName', accountCode: '1020', credit: netPay + otherDed, sourceModule: 'PAYROLL');
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('የደመወዝ፣ ጡረታ እና የሂሳብ መዝገብ (Journal) በትክክል ተመዝግቧል!'),
-        backgroundColor: Colors.green,
-      ),
+      const SnackBar(content: Text('የደመወዝ፣ አበል እና ጡረታ ሂሳብ ተመዝግቧል!'), backgroundColor: Colors.green),
     );
-
-    _nameController.clear();
-    _tinController.clear();
-    _basicSalaryController.clear();
-    _taxableAllowanceController.text = '0';
-    _nonTaxableAllowanceController.text = '0';
-    _otherDeductionController.text = '0';
-    _calculatePayroll();
   }
     @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('የደመወዝ እና ጡረታ (Payroll & Pension)'),
+        title: const Text('Payroll & Ethiopian Allowances'),
         backgroundColor: Colors.teal.shade800,
         foregroundColor: Colors.white,
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(14.0),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextFormField(
-                controller: _nameController,
-                decoration: const InputDecoration(
-                  labelText: 'የሰራተኛ ሙሉ ስም (Employee Name)',
-                  border: OutlineInputBorder(),
+              if (_savedEmployees.isNotEmpty)
+                DropdownButtonFormField<Map<String, dynamic>>(
+                  decoration: const InputDecoration(labelText: 'ከተመዘገቡ ሰራተኞች ምረጥ (Select Saved Staff)', border: OutlineInputBorder()),
+                  items: _savedEmployees.map((e) => DropdownMenuItem(value: e, child: Text('${e['emp_name']} (${e['basic_salary']} ETB)'))).toList(),
+                  onChanged: (emp) {
+                    if (emp != null) {
+                      _nameCtrl.text = emp['emp_name'] ?? '';
+                      _tinCtrl.text = emp['emp_tin'] ?? '';
+                      _basicCtrl.text = '${emp['basic_salary'] ?? 0}';
+                      _transportCtrl.text = '${emp['transport_allowance'] ?? 0}';
+                      _housingCtrl.text = '${emp['housing_allowance'] ?? 0}';
+                      _calculatePayroll();
+                    }
+                  },
                 ),
-                validator: (val) => val == null || val.isEmpty ? 'ስም ያስገቡ' : null,
-              ),
               const SizedBox(height: 10),
-              TextFormField(
-                controller: _tinController,
-                decoration: const InputDecoration(
-                  labelText: 'የሰራተኛ TIN ቁጥር (አማራጭ)',
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: TextInputType.number,
-              ),
+              Row(children: [
+                Expanded(child: TextFormField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'የሰራተኛ ስም', border: OutlineInputBorder()), validator: (v) => v == null || v.isEmpty ? 'ስም ያስገቡ' : null)),
+                const SizedBox(width: 8),
+                Expanded(child: TextFormField(controller: _tinCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'TIN', border: OutlineInputBorder()))),
+              ]),
               const SizedBox(height: 10),
-              TextFormField(
-                controller: _basicSalaryController,
-                decoration: const InputDecoration(
-                  labelText: 'መነሻ ደመወዝ (Basic Salary ETB)',
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => _calculatePayroll(),
-                validator: (val) => val == null || val.isEmpty ? 'ደመወዝ ያስገቡ' : null,
-              ),
+              TextFormField(controller: _basicCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calculatePayroll(), decoration: const InputDecoration(labelText: 'መነሻ ደመወዝ (Basic Salary ETB)', border: OutlineInputBorder()), validator: (v) => v == null || v.isEmpty ? 'ደመወዝ ያስገቡ' : null),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _taxableAllowanceController,
-                      decoration: const InputDecoration(
-                        labelText: 'Taxable Allowance',
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      onChanged: (_) => _calculatePayroll(),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _nonTaxableAllowanceController,
-                      decoration: const InputDecoration(
-                        labelText: 'Non-Taxable Allow.',
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      onChanged: (_) => _calculatePayroll(),
-                    ),
-                  ),
-                ],
-              ),
+              const Text('Non-Taxable Allowances (ከግብር ነፃ አበሎች)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
+              const SizedBox(height: 6),
+              Row(children: [
+                Expanded(child: TextFormField(controller: _transportCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calculatePayroll(), decoration: const InputDecoration(labelText: 'Transport (<=2200)', border: OutlineInputBorder()))),
+                const SizedBox(width: 8),
+                Expanded(child: TextFormField(controller: _perDiemCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calculatePayroll(), decoration: const InputDecoration(labelText: 'Per Diem (ውሎ)', border: OutlineInputBorder()))),
+              ]),
+              const SizedBox(height: 8),
+              TextFormField(controller: _medUniformCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calculatePayroll(), decoration: const InputDecoration(labelText: 'Medical & Uniform Allowance (ህክምና/ዩኒፎርም)', border: OutlineInputBorder())),
               const SizedBox(height: 10),
-              TextFormField(
-                controller: _otherDeductionController,
-                decoration: const InputDecoration(
-                  labelText: 'ሌሎች ተቀናሾች (Other Deductions)',
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => _calculatePayroll(),
-              ),
-              const SizedBox(height: 14),
+              const Text('Taxable Allowances (ግብር የሚከፈልባቸው አበሎች)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.deepOrange)),
+              const SizedBox(height: 6),
+              Row(children: [
+                Expanded(child: TextFormField(controller: _housingCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calculatePayroll(), decoration: const InputDecoration(labelText: 'Housing (የቤት)', border: OutlineInputBorder()))),
+                const SizedBox(width: 8),
+                Expanded(child: TextFormField(controller: _positionCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calculatePayroll(), decoration: const InputDecoration(labelText: 'Position (ኃላፊነት)', border: OutlineInputBorder()))),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: TextFormField(controller: _bonusCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calculatePayroll(), decoration: const InputDecoration(labelText: 'Bonus / Comm.', border: OutlineInputBorder()))),
+                const SizedBox(width: 8),
+                Expanded(child: TextFormField(controller: _overtimeCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calculatePayroll(), decoration: const InputDecoration(labelText: 'Overtime (ትርፍ ሰዓት)', border: OutlineInputBorder()))),
+              ]),
+              const SizedBox(height: 8),
+              TextFormField(controller: _deductionCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calculatePayroll(), decoration: const InputDecoration(labelText: 'Other Deductions (ሌላ ተቀናሽ)', border: OutlineInputBorder())),
+              const SizedBox(height: 12),
               Card(
                 color: Colors.teal.shade50,
                 child: Padding(
-                  padding: const EdgeInsets.all(12.0),
-                  child: Column(
-                    children: [
-                      _payRow('ጠቅላላ ደመወዝ (Gross Pay):', grossSalary),
-                      _payRow('የሥራ ግብር (Income Tax):', -incomeTax),
-                      _payRow('የሰራተኛ ጡረታ (7%):', -employeePension),
-                      _payRow('የአሰሪ ጡረታ (11% Expense):', employerPension),
-                      const Divider(),
-                      _payRow('የተጣራ ተከፋይ (Net Pay):', netPay, isBold: true),
-                    ],
-                  ),
+                  padding: const EdgeInsets.all(10),
+                  child: Column(children: [
+                    _r('Non-Taxable Allowances:', totalNonTaxable),
+                    _r('Taxable Allowances:', totalTaxableAllow),
+                    _r('Gross Pay (ጠቅላላ ደመወዝ):', grossPay, b: true),
+                    _r('Taxable Income:', taxableIncome),
+                    _r('Income Tax (የሥራ ግብር):', -incomeTax),
+                    _r('Employee Pension (7%):', -empPen7),
+                    _r('Employer Pension (11%):', compPen11),
+                    const Divider(),
+                    _r('Net Pay (የተጣራ ተከፋይ):', netPay, b: true),
+                  ]),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
               ElevatedButton.icon(
                 onPressed: _savePayroll,
                 icon: const Icon(Icons.save),
-                label: const Text('ደመወዝ መዝግብ (Save Payroll)'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.teal.shade800,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
+                label: const Text('ደመወዝ እና አበል መዝግብ'),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal.shade800, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
               ),
             ],
           ),
@@ -263,17 +230,11 @@ class _PayrollScreenState extends State<PayrollScreen> {
     );
   }
 
-  Widget _payRow(String label, double val, {bool isBold = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2.0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: TextStyle(fontWeight: isBold ? FontWeight.bold : FontWeight.normal)),
-          Text('${val.toStringAsFixed(2)} ETB', style: TextStyle(fontWeight: isBold ? FontWeight.bold : FontWeight.normal)),
-        ],
-      ),
-    );
-  }
+  Widget _r(String l, double v, {bool b = false}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+      Text(l, style: TextStyle(fontWeight: b ? FontWeight.bold : FontWeight.normal)),
+      Text('${v.toStringAsFixed(2)} ETB', style: TextStyle(fontWeight: b ? FontWeight.bold : FontWeight.normal)),
+    ]),
+  );
 }
-
