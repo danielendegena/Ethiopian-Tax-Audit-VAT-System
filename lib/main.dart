@@ -75,6 +75,8 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
       return CompanySetupScreen(onSaved: _loadCompany);
     }
 
+    final vatNo = (_companyData!['vat_number'] ?? '').toString().trim();
+
     return Scaffold(
       appBar: AppBar(
         title: Text(_companyData!['name'] ?? 'ET Tax & VAT Accounting'),
@@ -111,11 +113,13 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
               child: ListTile(
                 leading: const Icon(Icons.verified_user, color: Colors.blue, size: 36),
                 title: Text(
-                  '${_companyData!['name']} (TIN: ${_companyData!['tin']})',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                  '${_companyData!['name']}',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                 ),
                 subtitle: Text(
-                  'ደረጃ: ${_companyData!['taxpayer_category']} | ዘርፍ: ${_companyData!['business_type'] ?? 'Service'}\nአድራሻ: ${_companyData!['address'] ?? '-'}',
+                  'TIN: ${_companyData!['tin']} | VAT No: ${vatNo.isEmpty ? "የለም (Non-VAT)" : vatNo}\n'
+                  'ደረጃ: ${_companyData!['taxpayer_category']} | ዘርፍ: ${_companyData!['business_type'] ?? 'Service'}\n'
+                  'አድራሻ: ${_companyData!['address'] ?? '-'}',
                 ),
               ),
             ),
@@ -229,7 +233,6 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
   final _addressCtrl = TextEditingController();
   String _category = 'Category A';
   String _businessType = 'Service';
-  bool _isVatRegistered = true;
 
   @override
   void initState() {
@@ -241,22 +244,22 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
       _addressCtrl.text = widget.existingData!['address'] ?? '';
       _category = widget.existingData!['taxpayer_category'] ?? 'Category A';
       _businessType = widget.existingData!['business_type'] ?? 'Service';
-      _isVatRegistered = (widget.existingData!['is_vat_registered'] ?? 1) == 1;
     }
   }
 
   Future<void> _saveCompany() async {
     if (!_formKey.currentState!.validate()) return;
     final db = await DatabaseHelper.instance.database;
+    final vatText = _vatRegCtrl.text.trim();
 
     final data = {
       'name': _nameCtrl.text.trim(),
       'tin': _tinCtrl.text.trim(),
-      'vat_number': _vatRegCtrl.text.trim(),
+      'vat_number': vatText,
       'address': _addressCtrl.text.trim(),
       'taxpayer_category': _category,
       'business_type': _businessType,
-      'is_vat_registered': _isVatRegistered ? 1 : 0,
+      'is_vat_registered': vatText.isNotEmpty ? 1 : 0,
     };
 
     if (widget.existingData == null) {
@@ -296,6 +299,15 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
               ),
               const SizedBox(height: 14),
               TextFormField(
+                controller: _vatRegCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                    labelText: 'የ VAT ምዝገባ ቁጥር (VAT No - ከሌለ ባዶ ይተዉት)',
+                    hintText: 'ለምሳሌ: 1234567890',
+                    border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
                 controller: _addressCtrl,
                 decoration: const InputDecoration(
                     labelText: 'አድራሻ (ከተማ / ክፍለ ከተማ / ወረዳ)',
@@ -326,21 +338,6 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
                 ],
                 onChanged: (val) => setState(() => _category = val!),
               ),
-              const SizedBox(height: 14),
-              SwitchListTile(
-                title: const Text('የተ.እ.ታ ተመዝጋቢ ነው? (VAT Registered)'),
-                value: _isVatRegistered,
-                onChanged: (val) => setState(() => _isVatRegistered = val),
-              ),
-              if (_isVatRegistered) ...[
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _vatRegCtrl,
-                  decoration: const InputDecoration(
-                      labelText: 'የ VAT ምዝገባ ቁጥር (VAT Number)',
-                      border: OutlineInputBorder()),
-                ),
-              ],
               const SizedBox(height: 24),
               SizedBox(
                 width: double.infinity,
@@ -361,3 +358,4 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
     );
   }
 }
+
