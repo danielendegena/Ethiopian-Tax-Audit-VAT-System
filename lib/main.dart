@@ -6,6 +6,9 @@ import 'activation_screen.dart';
 import 'sales_screen.dart';
 import 'purchases_screen.dart';
 import 'maintain_screen.dart';
+import 'payroll_screen.dart';
+import 'reports_screen.dart';
+import 'accounting_tasks_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,7 +34,6 @@ class ETTaxAccountingApp extends StatelessWidget {
         primarySwatch: Colors.blue,
         useMaterial3: true,
       ),
-      // መጀመሪያ የላይሰንስ ማረጋገጫ ገጽን ይከፍታል
       home: const ActivationScreen(nextScreen: MainDashboardScreen()),
     );
   }
@@ -123,7 +125,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
             const SizedBox(height: 12),
             Expanded(
               child: GridView.count(
-                crossAxisCount: MediaQuery.of(context).size.width > 600 ? 4 : 2,
+                crossAxisCount: MediaQuery.of(context).size.width > 600 ? 3 : 2,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
                 children: [
@@ -142,6 +144,20 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
                         MaterialPageRoute(builder: (_) => const PurchasesScreen())),
                   ),
                   _buildMenuCard(
+                    title: 'ደመወዝ እና ጡረታ\n(Payroll & Pension)',
+                    icon: Icons.payments,
+                    color: Colors.indigo,
+                    onTap: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => const PayrollScreen())),
+                  ),
+                  _buildMenuCard(
+                    title: 'የታክስ እና IFRS ሪፖርቶች\n(Reports & Audit)',
+                    icon: Icons.analytics,
+                    color: Colors.teal,
+                    onTap: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => const ReportsScreen())),
+                  ),
+                  _buildMenuCard(
                     title: 'መዝገቦች (Maintain)',
                     icon: Icons.people_alt,
                     color: Colors.purple,
@@ -149,14 +165,11 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
                         MaterialPageRoute(builder: (_) => const MaintainScreen())),
                   ),
                   _buildMenuCard(
-                    title: 'የታክስ እና IFRS ሪፖርቶች',
-                    icon: Icons.analytics,
-                    color: Colors.teal,
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('የሪፖርት ገጽ በመዘጋጀት ላይ ነው...')),
-                      );
-                    },
+                    title: 'የሂሳብ ስራዎች\n(Tasks & Journal)',
+                    icon: Icons.account_balance,
+                    color: Colors.brown,
+                    onTap: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => const AccountingTasksScreen())),
                   ),
                 ],
               ),
@@ -190,7 +203,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
             const SizedBox(height: 12),
             Text(title,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
           ],
         ),
       ),
@@ -335,7 +348,7 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
                 child: ElevatedButton(
                   onPressed: _saveCompany,
                   style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.blue,
+                      backgroundColor: Colors.blue[800],
                       foregroundColor: Colors.white),
                   child: const Text('መረጃውን አስቀምጥ (Save Company)',
                       style: TextStyle(fontSize: 16)),
