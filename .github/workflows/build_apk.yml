@@ -23,13 +23,9 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Generate Android files & Force SDK 34 + Kotlin 1.9.24
+      - name: Generate Android files & Force SDK 34
         run: |
           flutter create --project-name ethiopian_tax_audit_vat_system .
-          if [ -f android/settings.gradle ]; then
-            sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
-            sed -i 's/id "com.android.application" version "[^"]*"/id "com.android.application" version "8.3.2"/g' android/settings.gradle
-          fi
           if [ -f android/build.gradle ]; then
             cat << 'EOF' >> android/build.gradle
 
@@ -38,18 +34,25 @@ jobs:
                   if (project.hasProperty('android')) {
                       project.android {
                           compileSdkVersion 34
-                          buildToolsVersion "34.0.0"
                       }
                   }
               }
           }
           EOF
           fi
-          if [ -f android/app/build.gradle ]; then
-            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 34/g' android/app/build.gradle
-            sed -i 's/compileSdk flutter.compileSdkVersion/compileSdk 34/g' android/app/build.gradle
-            sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 34/g' android/app/build.gradle
-            sed -i 's/targetSdk flutter.targetSdkVersion/targetSdk 34/g' android/app/build.gradle
+          if [ -f android/build.gradle.kts ]; then
+            cat << 'EOF' >> android/build.gradle.kts
+
+          subprojects {
+              afterEvaluate {
+                  if (project.hasProperty("android")) {
+                      extensions.configure<com.android.build.gradle.BaseExtension>("android") {
+                          compileSdkVersion(34)
+                      }
+                  }
+              }
+          }
+          EOF
           fi
 
       - name: Get dependencies
