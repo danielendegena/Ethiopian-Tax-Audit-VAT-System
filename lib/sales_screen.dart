@@ -154,7 +154,7 @@ class _SalesScreenState extends State<SalesScreen> {
                   TextFormField(
                     controller: _descController,
                     decoration: const InputDecoration(
-                      labelText: 'የእቃው/አገልግሎቱ ዝርዝር (Description)',
+                      labelText: 'የዕቃው/አገልግሎቱ ዝርዝር (Description)',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -162,87 +162,80 @@ class _SalesScreenState extends State<SalesScreen> {
                   TextFormField(
                     controller: _amountController,
                     decoration: const InputDecoration(
-                      labelText: 'ከቫት በፊት ዋጋ (Subtotal - ETB)',
+                      labelText: 'ከVAT በፊት ዋጋ (Subtotal ETB)',
                       border: OutlineInputBorder(),
                     ),
-                    keyboardType: TextInputType.number,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
                     onChanged: (_) => _calculate(),
-                    validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0
-                        ? 'ትክክለኛ መጠን ያስገቡ'
-                        : null,
+                    validator: (v) =>
+                        v == null || v.isEmpty ? 'መጠን ያስገቡ' : null,
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
                     value: _vatType,
                     decoration: const InputDecoration(
-                      labelText: 'የቫት አይነት (VAT Category)',
+                      labelText: 'የVAT አይነት (VAT Category)',
                       border: OutlineInputBorder(),
                     ),
                     items: const [
                       DropdownMenuItem(
                           value: '15%', child: Text('15% Standard VAT')),
                       DropdownMenuItem(
-                          value: '0%', child: Text('0% Zero-Rated (Export)')),
+                          value: '0%', child: Text('0% Zero-Rated')),
                       DropdownMenuItem(
-                          value: 'EXEMPT', child: Text('VAT Exempt (ከቫት ነጻ)')),
+                          value: 'Exempt', child: Text('VAT Exempt (ከVAT ነፃ)')),
                     ],
                     onChanged: (val) {
-                      setState(() {
-                        _vatType = val!;
+                      if (val != null) {
+                        setState(() => _vatType = val);
                         _calculate();
-                      });
+                      }
                     },
                   ),
-                  const SizedBox(height: 8),
                   SwitchListTile(
-                    title: const Text('3% Withholding Tax ተቀንሷል?'),
-                    subtitle: const Text('ከ20,000 ብር በላይ ለሆነ ሽያጭ'),
+                    title: const Text('3% Withholding Tax (WHT) ተቀንሷል?'),
                     value: _applyWht,
                     onChanged: (val) {
-                      setState(() {
-                        _applyWht = val;
-                        _calculate();
-                      });
+                      setState(() => _applyWht = val);
+                      _calculate();
                     },
-                  ),
-                  Card(
-                    color: Colors.blue.shade50,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12.0),
-                      child: Column(
-                        children: [
-                          _row('ከቫት በፊት (Subtotal):', subtotal),
-                          _row('ቫት (VAT 15%):', vatAmount),
-                          _row('ዊዝሆልዲንግ (WHT 3%):', -whtAmount),
-                          const Divider(),
-                          _row('የተጣራ ድምር (Net Total):', netTotal, isBold: true),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: _saveSale,
-                      icon: const Icon(Icons.save),
-                      label: const Text('ሽያጭ መዝግብ (Save Sale)'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blue.shade800,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                    ),
                   ),
                 ],
               ),
             ),
+            Card(
+              color: Colors.blue.shade50,
+              child: Padding(
+                padding: const EdgeInsets.all(12.0),
+                child: Column(
+                  children: [
+                    _summaryRow('Subtotal:', subtotal),
+                    _summaryRow('VAT (${_vatType}):', vatAmount),
+                    _summaryRow('3% WHT ተቀናሽ:', -whtAmount),
+                    const Divider(),
+                    _summaryRow('የተጣራ ጠቅላላ (Net Total):', netTotal, isBold: true),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              onPressed: _saveSale,
+              icon: const Icon(Icons.save),
+              label: const Text('ሽያጩን መዝግብ (Save Sale)'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.blue.shade800,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+            ),
             const SizedBox(height: 20),
             const Text(
-              'የቅርብ ጊዜ ሽያጮች (Recent Sales)',
+              'የተመዘገቡ ሽያጮች (Recent Sales)',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
-            const Divider(),
+            const SizedBox(height: 8),
             ListView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -251,13 +244,13 @@ class _SalesScreenState extends State<SalesScreen> {
                 final item = _salesList[index];
                 return Card(
                   child: ListTile(
-                    title: Text('${item['party_name']} (${item['reference']})'),
+                    title: Text(
+                        "${item['party_name']} (Inv: ${item['reference']})"),
                     subtitle: Text(
-                        'ቀን: ${item['date']} | VAT: ${item['vat_amount']} ETB'),
+                        "Date: ${item['date']} | VAT: ${item['vat_amount']}"),
                     trailing: Text(
-                      '${(item['total_amount'] as num).toStringAsFixed(2)} ETB',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold, color: Colors.green),
+                      "${item['total_amount']} ETB",
+                      style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ),
                 );
@@ -269,11 +262,26 @@ class _SalesScreenState extends State<SalesScreen> {
     );
   }
 
-  Widget _row(String label, double amount, {bool isBold = false}) {
+  Widget _summaryRow(String label, double amount, {bool isBold = false}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 2.0),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label,
-              style: TextStyle(
+          Text(
+            label,
+            style: TextStyle(
+              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          Text(
+            "${amount.toStringAsFixed(2)} ETB",
+            style: TextStyle(
+              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
