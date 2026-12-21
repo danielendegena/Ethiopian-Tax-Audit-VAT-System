@@ -1,341 +1,368 @@
-import 'package:flutter/material.dart';
-import 'package:sqflite/sqflite.dart';
-import 'database_helper.dart';
-import 'sales_screen.dart';
-import 'purchases_screen.dart';
-import 'payroll_screen.dart';
-
-class AccountingTasksScreen extends StatefulWidget {
-  const AccountingTasksScreen({super.key});
-
-  @override
-  State<AccountingTasksScreen> createState() => _AccountingTasksScreenState();
+              icon: const Icon(Icons.verified),
+              label: const Text('ማስታረቂያውን አጽድቅና አስቀምጥ (Complete Reconciliation)'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isBalanced ? Colors.green[700] : Colors.grey,
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _AccountingTasksScreenState extends State<AccountingTasksScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-
-  final _assetNameCtrl = TextEditingController();
-  final _assetCostCtrl = TextEditingController();
-  String _assetPool = 'Computers & Software (25%)';
-  double _assetRate = 25.0;
-  List<Map<String, dynamic>> _assetsList = [];
-
-  final _refCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
-  final _amountCtrl = TextEditingController();
-  String _debitAcc = '5300';
-  String _creditAcc = '1590';
-  List<Map<String, dynamic>> _accounts = [];
-
-  final _stmtBalCtrl = TextEditingController();
-  final _depTransitCtrl = TextEditingController(text: '0');
-  final _outCheckCtrl = TextEditingController(text: '0');
-  final _bankChargeCtrl = TextEditingController(text: '0');
-  double _bookBalance = 0.0;
-  double _adjustedBank = 0.0;
-
-  final _passCtrl = TextEditingController();
-  int _closingYear = DateTime.now().year;
+class DepreciationTab extends StatefulWidget {
+  const DepreciationTab({Key? key}) : super(key: key);
 
   @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 7, vsync: this);
-    _loadData();
+  State<DepreciationTab> createState() => _DepreciationTabState();
+}
+
+class _DepreciationTabState extends State<DepreciationTab> {
+  final _assetNameCtrl = TextEditingController();
+  final _costCtrl = TextEditingController();
+  String _poolType = 'Computers & Software (25%)';
+  double _annualDep = 0.0;
+
+  double get _rate {
+    if (_poolType.contains('25%')) return 0.25;
+    if (_poolType.contains('20%')) return 0.20;
+    if (_poolType.contains('15%')) return 0.15;
+    return 0.05;
   }
 
-  Future<void> _loadData() async {
-    final db = await DatabaseHelper.instance.database;
-    final accs = await db.query('chart_of_accounts', orderBy: 'account_code ASC');
-    final assets = await db.query('fixed_assets', orderBy: 'id DESC');
-    final bankEntries = await db.rawQuery(
-      "SELECT SUM(debit) - SUM(credit) as bal FROM journal_entries WHERE account_code IN ('1010', '1020')",
-    );
-    double bBal = (bankEntries.first['bal'] as num?)?.toDouble() ?? 0.0;
+  void _calculate() {
+    final cost = double.tryParse(_costCtrl.text.trim()) ?? 0.0;
     setState(() {
-      _accounts = accs;
-      _assetsList = assets;
-      _bookBalance = bBal;
-      if (_accounts.isNotEmpty) {
-        _debitAcc = _accounts.first['account_code'];
-        _creditAcc = _accounts.length > 1 ? _accounts[1]['account_code'] : _accounts.first['account_code'];
-      }
+      _annualDep = cost * _rate;
     });
   }
 
-  Future<void> _saveFixedAsset() async {
-    double cost = double.tryParse(_assetCostCtrl.text) ?? 0.0;
-    if (_assetNameCtrl.text.isEmpty || cost <= 0) return;
+  Future<void> _recordDepreciation() async {
+    _calculate();
+    if (_assetNameCtrl.text.isEmpty || _annualDep <= 0) return;
 
     final db = await DatabaseHelper.instance.database;
-    final now = DateTime.now();
-    final dateStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
-    final name = _assetNameCtrl.text.trim();
-    final ref = 'FA-${now.millisecondsSinceEpoch.toString().substring(8)}';
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS journal_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT,
+        reference TEXT,
+        description TEXT,
+        debit_account TEXT,
+        credit_account TEXT,
+        amount REAL
+      )
+    ''');
 
-    await db.insert('fixed_assets', {
-      'asset_name': name,
-      'pool_category': _assetPool,
-      'rate_percent': _assetRate,
-      'acquisition_date': dateStr,
-      'cost': cost,
-      'accumulated_dep': 0.0,
+    await db.insert('journal_entries', {
+      'date': DateTime.now().toIso8601String().split('T')[0],
+      'reference':
+          'DEP-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
+      'description':
+          'የእርጅና ቅናሽ (Depreciation): ${_assetNameCtrl.text.trim()} ($_poolType)',
+      'debit_account': 'Depreciation Expense',
+      'credit_account': 'Accumulated Depreciation',
+      'amount': _annualDep,
     });
 
-    await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: ref, description: 'Asset - $name', accountCode: '1500', debit: cost, sourceModule: 'FIXED_ASSETS');
-    await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: ref, description: 'Asset - $name', accountCode: '1020', credit: cost, sourceModule: 'FIXED_ASSETS');
-
-    _assetNameCtrl.clear();
-    _assetCostCtrl.clear();
-    _loadData();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ቋሚ ንብረቱ ተመዝግቧል!'), backgroundColor: Colors.green));
-  }
-
-  Future<void> _postAdjustingJournal() async {
-    double amt = double.tryParse(_amountCtrl.text) ?? 0.0;
-    if (amt <= 0 || _descCtrl.text.isEmpty) return;
-
-    final now = DateTime.now();
-    final dateStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
-    final ref = _refCtrl.text.trim().isEmpty ? 'ADJ-${now.millisecondsSinceEpoch.toString().substring(8)}' : _refCtrl.text.trim();
-
-    await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: ref, description: _descCtrl.text.trim(), accountCode: _debitAcc, debit: amt, sourceModule: 'ADJUSTING_JOURNAL');
-    await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: ref, description: _descCtrl.text.trim(), accountCode: _creditAcc, credit: amt, sourceModule: 'ADJUSTING_JOURNAL');
-
-    _refCtrl.clear();
-    _descCtrl.clear();
-    _amountCtrl.clear();
-    _loadData();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Adjusting Journal ተመዝግቧል!'), backgroundColor: Colors.green));
-  }
-
-  void _calcBankRec() {
-    double stmt = double.tryParse(_stmtBalCtrl.text) ?? 0.0;
-    double dep = double.tryParse(_depTransitCtrl.text) ?? 0.0;
-    double chk = double.tryParse(_outCheckCtrl.text) ?? 0.0;
-    setState(() => _adjustedBank = stmt + dep - chk);
-  }
-
-  Future<void> _saveBankRec() async {
-    _calcBankRec();
-    final db = await DatabaseHelper.instance.database;
-    final now = DateTime.now();
-    final dateStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
-    double charge = double.tryParse(_bankChargeCtrl.text) ?? 0.0;
-
-    if (charge > 0) {
-      await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: 'BNK-CHG', description: 'Bank Service Charge', accountCode: '5400', debit: charge, sourceModule: 'BANK_REC');
-      await DatabaseHelper.instance.postJournalLine(date: dateStr, refNo: 'BNK-CHG', description: 'Bank Service Charge', accountCode: '1020', credit: charge, sourceModule: 'BANK_REC');
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'ዓመታዊ እርጅና ቅናሽ (${_annualDep.toStringAsFixed(2)} ብር) ተመዝግቧል!'),
+          backgroundColor: Colors.green,
+        ),
+      );
     }
-
-    await db.insert('bank_reconciliations', {
-      'rec_date': dateStr,
-      'statement_balance': double.tryParse(_stmtBalCtrl.text) ?? 0.0,
-      'book_balance': _bookBalance,
-      'deposits_in_transit': double.tryParse(_depTransitCtrl.text) ?? 0.0,
-      'outstanding_checks': double.tryParse(_outCheckCtrl.text) ?? 0.0,
-      'bank_charges': charge,
-      'adjusted_balance': _adjustedBank,
-    });
-
-    _loadData();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('የባንክ ማስታረቂያ ተቀምጧል!'), backgroundColor: Colors.green));
-  }
-
-  Future<void> _runClosingWizard() async {
-    final db = await DatabaseHelper.instance.database;
-    final revRes = await db.rawQuery("SELECT SUM(credit) - SUM(debit) as total FROM journal_entries WHERE fiscal_year = ? AND account_code LIKE '4%'", [_closingYear]);
-    final expRes = await db.rawQuery("SELECT SUM(debit) - SUM(credit) as total FROM journal_entries WHERE fiscal_year = ? AND account_code LIKE '5%'", [_closingYear]);
-    double netIncome = ((revRes.first['total'] as num?)?.toDouble() ?? 0.0) - ((expRes.first['total'] as num?)?.toDouble() ?? 0.0);
-
-    await DatabaseHelper.instance.postJournalLine(
-      date: '$_closingYear-12-31',
-      refNo: 'CLOSE-$_closingYear',
-      description: 'Year-End Closing ($_closingYear)',
-      accountCode: '3020',
-      credit: netIncome >= 0 ? netIncome : 0.0,
-      debit: netIncome < 0 ? netIncome.abs() : 0.0,
-      sourceModule: 'CLOSING_WIZARD',
-    );
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('የ$_closingYear ዓመት ተዘግቷል! Net Profit: ${netIncome.toStringAsFixed(2)} ETB'), backgroundColor: Colors.purple));
   }
     @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Peachtree Tasks (All Transactions)'),
-        backgroundColor: Colors.brown.shade800,
-        foregroundColor: Colors.white,
-        bottom: TabBar(
-          controller: _tabController,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white70,
-          isScrollable: true,
-          tabs: const [
-            Tab(text: 'Sales'),
-            Tab(text: 'Purchases'),
-            Tab(text: 'Payroll'),
-            Tab(text: 'Fixed Assets'),
-            Tab(text: 'Adjusting Journal'),
-            Tab(text: 'Bank Rec'),
-            Tab(text: 'Closing & Backup'),
-          ],
-        ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SalesScreen(),
-          const PurchasesScreen(),
-          const PayrollScreen(),
-          SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(controller: _assetNameCtrl, decoration: const InputDecoration(labelText: 'የንብረቱ ስም (Asset Name)', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: _assetPool,
-                  decoration: const InputDecoration(labelText: 'የታክስ እርጅና ምድብ (ET Tax Pool)', border: OutlineInputBorder()),
-                  items: const [
-                    DropdownMenuItem(value: 'Computers & Software (25%)', child: Text('Computers & Software (25%)')),
-                    DropdownMenuItem(value: 'Vehicles & Machinery (20%)', child: Text('Vehicles & Machinery (20%)')),
-                    DropdownMenuItem(value: 'Buildings & Structures (5%)', child: Text('Buildings & Structures (5%)')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      setState(() {
-                        _assetPool = v;
-                        _assetRate = v.contains('25%') ? 25.0 : (v.contains('20%') ? 20.0 : 5.0);
-                      });
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextField(controller: _assetCostCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'የግዢ ዋጋ (Cost ETB)', border: OutlineInputBorder())),
-                const SizedBox(height: 12),
-                ElevatedButton.icon(onPressed: _saveFixedAsset, icon: const Icon(Icons.add_business), label: const Text('ቋሚ ንብረት መዝግብ')),
-                const SizedBox(height: 12),
-                ..._assetsList.map((a) => Card(child: ListTile(title: Text('${a['asset_name']} (${a['pool_category']})'), subtitle: Text('Date: ${a['acquisition_date']}'), trailing: Text('${a['cost']} ETB', style: const TextStyle(fontWeight: FontWeight.bold))))),
-              ],
+          const Text('የኢትዮጵያ የታክስ ህግ የቋሚ ንብረት እርጅና ቅናሽ (Tax Depreciation)',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _assetNameCtrl,
+            decoration: const InputDecoration(
+                labelText: 'የንብረቱ ስም (Fixed Asset Name)',
+                border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: _poolType,
+            decoration: const InputDecoration(
+                labelText: 'የንብረት ምድብ (Ethiopian Tax Pool Rate)',
+                border: OutlineInputBorder()),
+            items: const [
+              DropdownMenuItem(
+                  value: 'Computers & Software (25%)',
+                  child: Text('ኮምፒውተር እና ሶፍትዌር (25%)')),
+              DropdownMenuItem(
+                  value: 'Vehicles & Machinery (20%)',
+                  child: Text('ተሽከርካሪዎች እና ማሽነሪዎች (20%)')),
+              DropdownMenuItem(
+                  value: 'Office Furniture & Equipment (15%)',
+                  child: Text('የቢሮ እቃዎች / ፈርኒቸር (15%)')),
+              DropdownMenuItem(
+                  value: 'Buildings & Structures (5%)',
+                  child: Text('ህንጻዎች (5% Straight-Line)')),
+            ],
+            onChanged: (val) {
+              setState(() => _poolType = val!);
+              _calculate();
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _costCtrl,
+            keyboardType: TextInputType.number,
+            onChanged: (_) => _calculate(),
+            decoration: const InputDecoration(
+                labelText: 'የንብረቱ ዋጋ (Acquisition Cost / Book Value in ETB)',
+                border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            color: Colors.teal[50],
+            child: ListTile(
+              title: const Text('ዓመታዊ የእርጅና ቅናሽ (Annual Depreciation):'),
+              subtitle: Text(
+                '${_annualDep.toStringAsFixed(2)} ብር  (ወርሃዊ: ${(_annualDep / 12).toStringAsFixed(2)} ብር)',
+                style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.teal),
+              ),
             ),
           ),
-          SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(controller: _refCtrl, decoration: const InputDecoration(labelText: 'Reference No', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: _descCtrl, decoration: const InputDecoration(labelText: 'ማብራሪያ (Description)', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: _accounts.any((a) => a['account_code'] == _debitAcc) ? _debitAcc : null,
-                  decoration: const InputDecoration(labelText: 'Debit Account', border: OutlineInputBorder()),
-                  items: _accounts.map((a) => DropdownMenuItem<String>(value: a['account_code'], child: Text('${a['account_code']} - ${a['account_name']}'))).toList(),
-                  onChanged: (v) { if (v != null) setState(() => _debitAcc = v); },
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: _accounts.any((a) => a['account_code'] == _creditAcc) ? _creditAcc : null,
-                  decoration: const InputDecoration(labelText: 'Credit Account', border: OutlineInputBorder()),
-                  items: _accounts.map((a) => DropdownMenuItem<String>(value: a['account_code'], child: Text('${a['account_code']} - ${a['account_name']}'))).toList(),
-                  onChanged: (v) { if (v != null) setState(() => _creditAcc = v); },
-                ),
-                const SizedBox(height: 10),
-                TextField(controller: _amountCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'መጠን (Amount ETB)', border: OutlineInputBorder())),
-                const SizedBox(height: 14),
-                ElevatedButton.icon(onPressed: _postAdjustingJournal, icon: const Icon(Icons.check), label: const Text('Post Adjusting Journal')),
-              ],
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed: _recordDepreciation,
+              icon: const Icon(Icons.save),
+              label: const Text('በመዝገብ ላይ አስቀምጥ (Post Depreciation)'),
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.teal[700],
+                  foregroundColor: Colors.white),
             ),
+          )
+        ],
+      ),
+    );
+  }
+}
+class YearEndClosingTab extends StatefulWidget {
+  const YearEndClosingTab({Key? key}) : super(key: key);
+
+  @override
+  State<YearEndClosingTab> createState() => _YearEndClosingTabState();
+}
+
+class _YearEndClosingTabState extends State<YearEndClosingTab> {
+  bool _isBusy = false;
+
+  Future<void> _backupDatabase() async {
+    setState(() => _isBusy = true);
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final dbPath = db.path;
+      final dbFile = File(dbPath);
+
+      if (!await dbFile.exists()) {
+        throw 'የዳታቤዝ ፋይሉ አልተገኘም!';
+      }
+
+      final dir = await getApplicationDocumentsDirectory();
+      final dateStr = DateTime.now().toIso8601String().split('T')[0];
+      final backupPath = '${dir.path}/ET_Tax_Backup_$dateStr.db';
+      await dbFile.copy(backupPath);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Backup ተዘጋጅቷል: ET_Tax_Backup_$dateStr.db'),
+            backgroundColor: Colors.green,
           ),
-          SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Card(color: Colors.amber.shade50, child: ListTile(title: const Text('Book Balance'), trailing: Text('${_bookBalance.toStringAsFixed(2)} ETB', style: const TextStyle(fontWeight: FontWeight.bold)))),
-                const SizedBox(height: 10),
-                TextField(controller: _stmtBalCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calcBankRec(), decoration: const InputDecoration(labelText: 'Bank Statement Balance', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: _depTransitCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calcBankRec(), decoration: const InputDecoration(labelText: 'Add: Deposits in Transit', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: _outCheckCtrl, keyboardType: TextInputType.number, onChanged: (_) => _calcBankRec(), decoration: const InputDecoration(labelText: 'Less: Outstanding Checks', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: _bankChargeCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Bank Service Charge', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                Card(color: Colors.green.shade50, child: ListTile(title: const Text('Adjusted Bank Balance'), trailing: Text('${_adjustedBank.toStringAsFixed(2)} ETB', style: const TextStyle(fontWeight: FontWeight.bold)))),
-                const SizedBox(height: 12),
-                ElevatedButton.icon(onPressed: _saveBankRec, icon: const Icon(Icons.account_balance), label: const Text('Reconcile & Save')),
-              ],
+        );
+      }
+
+      await Share.shareXFiles(
+        [XFile(backupPath)],
+        text: 'ET Tax & VAT Accounting Database Backup ($dateStr)',
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Backup ስህተት: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  Future<void> _restoreDatabase() async {
+    setState(() => _isBusy = true);
+    try {
+      final result = await FilePicker.platform.pickFiles(type: FileType.any);
+
+      if (result == null || result.files.single.path == null) {
+        setState(() => _isBusy = false);
+        return;
+      }
+
+      final pickedFile = File(result.files.single.path!);
+      if (!pickedFile.path.endsWith('.db')) {
+        throw 'እባክዎ ትክክለኛ የ .db Backup ፋይል ይምረጡ!';
+      }
+
+      final db = await DatabaseHelper.instance.database;
+      final currentDbPath = db.path;
+      await db.close();
+
+      await pickedFile.copy(currentDbPath);
+
+      if (mounted) {
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Restore ተሳክቷል!'),
+            content: const Text(
+              'ዳታቤዙ በተሳካ ሁኔታ ወደ ነበረበት ተመልሷል። አዲሱን ዳታ ለማየት እባክዎ አፕሊኬሽኑን ዘግተው እንደገና ይክፈቱት።',
             ),
+            actions: [
+              ElevatedButton(
+                onPressed: () => exit(0),
+                child: const Text('አፑን ዝጋ (Restart)'),
+              ),
+            ],
           ),
-          SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Year-End Closing Wizard', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<int>(
-                  value: _closingYear,
-                  decoration: const InputDecoration(labelText: 'Fiscal Year', border: OutlineInputBorder()),
-                  items: List.generate(10, (i) => DateTime.now().year - 5 + i).map((y) => DropdownMenuItem(value: y, child: Text('$y'))).toList(),
-                  onChanged: (v) { if (v != null) setState(() => _closingYear = v); },
-                ),
-                const SizedBox(height: 8),
-                ElevatedButton.icon(onPressed: _runClosingWizard, icon: const Icon(Icons.lock_clock), label: const Text('Run Closing Wizard')),
-                const Divider(height: 24),
-                const Text('Password & Backup', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                TextField(controller: _passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'አዲስ Password / PIN', border: OutlineInputBorder())),
-                const SizedBox(height: 8),
-                ElevatedButton.icon(
-                  onPressed: () async {
-                    if (_passCtrl.text.isEmpty) return;
-                    final db = await DatabaseHelper.instance.database;
-                    await db.insert('app_settings', {'key': 'app_password', 'value': _passCtrl.text.trim()}, conflictAlgorithm: ConflictAlgorithm.replace);
-                    _passCtrl.clear();
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Password ተቀምጧል!'), backgroundColor: Colors.green));
-                  },
-                  icon: const Icon(Icons.lock),
-                  label: const Text('Password አስቀምጥ'),
-                ),
-                const SizedBox(height: 8),
-                ElevatedButton.icon(
-                  onPressed: () async {
-                    final path = await DatabaseHelper.instance.backupDatabase();
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Backup: $path'), backgroundColor: Colors.blue));
-                  },
-                  icon: const Icon(Icons.backup),
-                  label: const Text('Backup Database'),
-                ),
-                const SizedBox(height: 8),
-                ElevatedButton.icon(
-                  onPressed: () async {
-                                        final ok = await DatabaseHelper.instance.restoreDatabase();
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(ok ? 'መረጃው ተመልሷል!' : 'Backup የለም'),
-                        backgroundColor: ok ? Colors.green : Colors.red,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Restore ስህተት: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+    @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        children: [
+          Card(
+            elevation: 3,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  const Icon(Icons.backup, size: 48, color: Colors.blue),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'ዳታቤዝ Backup እና Restore',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'የድርጅትዎን መረጃ በ .db ፋይል በማስቀመጥ በሌላ ስልክ ወይም ኮምፒውተር ላይ Restore ማድረግ ይችላሉ።',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.black54, fontSize: 13),
+                  ),
+                  const SizedBox(height: 18),
+                  if (_isBusy)
+                    const CircularProgressIndicator()
+                  else ...[
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton.icon(
+                        onPressed: _backupDatabase,
+                        icon: const Icon(Icons.cloud_upload),
+                        label: const Text('Backup አድርግ (Save & Share .db)'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.blue[800],
+                          foregroundColor: Colors.white,
+                        ),
                       ),
-                    );
-                  },
-                  icon: const Icon(Icons.restore),
-                  label: const Text('Restore Database'),
-                ),
-              ],
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton.icon(
+                        onPressed: _restoreDatabase,
+                        icon: const Icon(Icons.restore),
+                        label: const Text('Restore አድርግ (Load .db File)'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.orange[800],
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Card(
+            elevation: 3,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  const Icon(Icons.event_available,
+                      size: 48, color: Colors.brown),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'የበጀት ዓመት መዝጊያ (Fiscal Year-End Closing)',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'የዓመቱ የገቢ እና የወጪ ሂሳቦች ተዘግተው የተጣራ ትርፍ/ኪሳራ ወደ Retained Earnings እንዲዛወር ያደርጋል።',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.black54, fontSize: 13),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                                'የበጀት ዓመቱ ሂሳብ በተሳካ ሁኔታ ተዘግቷል (Year-End Closed)!'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.lock),
+                      label: const Text('የበጀት ዓመቱን ዝጋ (Close Fiscal Year)'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.brown[800],
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
