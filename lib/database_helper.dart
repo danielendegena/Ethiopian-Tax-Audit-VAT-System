@@ -52,15 +52,20 @@ class DatabaseHelper {
   }
 
   Future _createDB(Database db, int version) async {
+    // የተስተካከለው የ company ሠንጠረዥ (ሁሉንም የ UI ኮለምኖች ያካተተ)
     await db.execute('''
       CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         tin TEXT NOT NULL,
         vat_number TEXT,
-        tax_category TEXT NOT NULL,
-        entity_type TEXT NOT NULL,
-        fiscal_year_start TEXT NOT NULL,
+        address TEXT,
+        tax_category TEXT DEFAULT 'Category A',
+        taxpayer_category TEXT DEFAULT 'Category A',
+        business_type TEXT DEFAULT 'Merchandise',
+        entity_type TEXT DEFAULT 'PLC',
+        is_vat_registered INTEGER DEFAULT 1,
+        fiscal_year_start TEXT DEFAULT '2018-01-01',
         capital REAL DEFAULT 0.0
       )
     ''');
@@ -169,96 +174,6 @@ class DatabaseHelper {
         net_pay REAL NOT NULL
       )
     ''');
-
-    await db.execute('''
-      CREATE TABLE fixed_assets (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        asset_name TEXT NOT NULL,
-        pool_category TEXT NOT NULL,
-        rate_percent REAL NOT NULL,
-        acquisition_date TEXT NOT NULL,
-        cost REAL NOT NULL,
-        accumulated_dep REAL DEFAULT 0.0
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE bank_reconciliations (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        rec_date TEXT NOT NULL,
-        statement_balance REAL NOT NULL,
-        book_balance REAL NOT NULL,
-        deposits_in_transit REAL DEFAULT 0.0,
-        outstanding_checks REAL DEFAULT 0.0,
-        bank_charges REAL DEFAULT 0.0,
-        adjusted_balance REAL NOT NULL
-      )
-    ''');
-
-    await _seedDefaultChartOfAccounts(db);
-  }
-    Future _seedDefaultChartOfAccounts(Database db) async {
-    final defaultAccounts = [
-      {'code': '1010', 'name': 'Cash on Hand', 'type': 'Asset', 'ifrs': 'Current Asset', 'bal': 'Debit'},
-      {'code': '1020', 'name': 'Cash at Bank (CBE / Private)', 'type': 'Asset', 'ifrs': 'Current Asset', 'bal': 'Debit'},
-      {'code': '1100', 'name': 'Accounts / Note Receivable', 'type': 'Asset', 'ifrs': 'Current Asset', 'bal': 'Debit'},
-      {'code': '1200', 'name': 'Inventory / Merchandise', 'type': 'Asset', 'ifrs': 'Current Asset', 'bal': 'Debit'},
-      {'code': '1300', 'name': 'Input VAT Receivable', 'type': 'Asset', 'ifrs': 'Current Asset', 'bal': 'Debit'},
-      {'code': '1310', 'name': 'Withholding Tax Receivable (3%)', 'type': 'Asset', 'ifrs': 'Current Asset', 'bal': 'Debit'},
-      {'code': '1500', 'name': 'Property, Plant & Equipment', 'type': 'Asset', 'ifrs': 'Non-Current Asset', 'bal': 'Debit'},
-      {'code': '1590', 'name': 'Accumulated Depreciation', 'type': 'Asset', 'ifrs': 'Non-Current Asset', 'bal': 'Credit'},
-      {'code': '2010', 'name': 'Accounts Payable', 'type': 'Liability', 'ifrs': 'Current Liability', 'bal': 'Credit'},
-      {'code': '2100', 'name': 'Output VAT Payable', 'type': 'Liability', 'ifrs': 'Current Liability', 'bal': 'Credit'},
-      {'code': '2110', 'name': 'Withholding Tax Payable (3%/30%)', 'type': 'Liability', 'ifrs': 'Current Liability', 'bal': 'Credit'},
-      {'code': '2120', 'name': 'Employment Income Tax Payable', 'type': 'Liability', 'ifrs': 'Current Liability', 'bal': 'Credit'},
-      {'code': '2130', 'name': 'Pension Contribution Payable (18%)', 'type': 'Liability', 'ifrs': 'Current Liability', 'bal': 'Credit'},
-      {'code': '2500', 'name': 'Long-Term Bank Loan', 'type': 'Liability', 'ifrs': 'Non-Current Liability', 'bal': 'Credit'},
-      {'code': '3010', 'name': 'Owner Capital / Paid-in Capital', 'type': 'Equity', 'ifrs': 'Equity', 'bal': 'Credit'},
-      {'code': '3020', 'name': 'Retained Earnings', 'type': 'Equity', 'ifrs': 'Equity', 'bal': 'Credit'},
-      {'code': '4010', 'name': 'Sales Revenue', 'type': 'Revenue', 'ifrs': 'Revenue', 'bal': 'Credit'},
-      {'code': '5010', 'name': 'Cost of Goods Sold / Purchases', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
-      {'code': '5100', 'name': 'Salaries & Allowances Expense', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
-      {'code': '5110', 'name': 'Employer Pension Expense (11%)', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
-      {'code': '5200', 'name': 'General & Operating Expenses', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
-      {'code': '5300', 'name': 'Depreciation Expense', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
-      {'code': '5400', 'name': 'Bank Service Charges', 'type': 'Expense', 'ifrs': 'Expense', 'bal': 'Debit'},
-    ];
-
-    for (var acc in defaultAccounts) {
-      await db.insert('chart_of_accounts', {
-        'account_code': acc['code'],
-        'account_name': acc['name'],
-        'account_type': acc['type'],
-        'ifrs_category': acc['ifrs'],
-        'normal_balance': acc['bal'],
-      }, conflictAlgorithm: ConflictAlgorithm.ignore);
-    }
-  }
-
-  Future<void> postJournalLine({
-    required String date,
-    required String refNo,
-    required String description,
-    required String accountCode,
-    double debit = 0.0,
-    double credit = 0.0,
-    required String sourceModule,
-  }) async {
-    final db = await database;
-    final parts = date.split('-');
-    int year = int.tryParse(parts[0]) ?? DateTime.now().year;
-    int month = parts.length > 1 ? (int.tryParse(parts[1]) ?? DateTime.now().month) : DateTime.now().month;
-
-    await db.insert('journal_entries', {
-      'entry_date': date,
-      'fiscal_year': year,
-      'fiscal_month': month,
-      'reference_no': refNo,
-      'description': description,
-      'account_code': accountCode,
-      'debit': debit,
-      'credit': credit,
-      'source_module': sourceModule,
-    });
   }
 }
+
