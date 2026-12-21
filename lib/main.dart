@@ -87,8 +87,13 @@ class _AppStartupRouterState extends State<AppStartupRouter> {
         body: Center(child: CircularProgressIndicator()),
       );
     }
-    if (!_isActivated) {
-      return const ActivationScreen();
+        if (!_isActivated) {
+      return ActivationScreen(
+        nextScreen: _hasCompany
+            ? const MainDashboardScreen()
+            : const CompanySetupScreen(),
+      );
+        }
     }
     if (!_hasCompany) {
       return const CompanySetupScreen();
