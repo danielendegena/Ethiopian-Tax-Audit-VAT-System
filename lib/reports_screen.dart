@@ -9,8 +9,7 @@ class ReportsScreen extends StatefulWidget {
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
-  final DatabaseHelper _dbHelper = DatabaseHelper();
-
+  final DatabaseHelper _dbHelper = DatabaseHelper.instance;
   String _periodType = 'Monthly';
   int _selectedYear = DateTime.now().year;
   int _selectedMonth = DateTime.now().month;
