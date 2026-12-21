@@ -214,7 +214,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
     );
   }
 }
-class CompanySetupScreen extends StatefulWidget {
+  class CompanySetupScreen extends StatefulWidget {
   final Map<String, dynamic>? existingData;
   final VoidCallback onSaved;
 
@@ -242,7 +242,10 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
       _tinCtrl.text = widget.existingData!['tin']?.toString() ?? '';
       _vatRegCtrl.text = widget.existingData!['vat_number']?.toString() ?? '';
       _addressCtrl.text = widget.existingData!['address']?.toString() ?? '';
-      _category = widget.existingData!['taxpayer_category']?.toString() ?? 'Category A';
+      _category = (widget.existingData!['tax_category'] ??
+              widget.existingData!['taxpayer_category'] ??
+              'Category A')
+          .toString();
       _businessType = widget.existingData!['business_type']?.toString() ?? 'Service';
     }
   }
@@ -280,6 +283,7 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
         'tin': _tinCtrl.text.trim(),
         'vat_number': vatText,
         'address': _addressCtrl.text.trim(),
+        'tax_category': _category,
         'taxpayer_category': _category,
         'business_type': _businessType,
         'is_vat_registered': vatText.isNotEmpty ? 1 : 0,
