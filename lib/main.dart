@@ -106,7 +106,11 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (!_isActivated) {
-      return const ActivationScreen();
+  return ActivationScreen(
+    nextScreen: _hasCompany
+        ? const MainDashboardScreen()
+        : const CompanySetupScreen(),
+  );
     }
     if (_savedPassword != null && _savedPassword!.isNotEmpty) {
       return Scaffold(
