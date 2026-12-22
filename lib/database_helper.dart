@@ -1,335 +1,175 @@
-import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 
 class DatabaseHelper {
-  static final DatabaseHelper instance = DatabaseHelper._init();
-  static Database? _database;
+  static final DatabaseHelper _instance = DatabaseHelper._internal();
+  factory DatabaseHelper() => _instance;
+  DatabaseHelper._internal();
 
-  DatabaseHelper._init();
+  static Database? _database;
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB('et_peachtree_erp_v4.db');
+    _database = await _initDatabase();
     return _database!;
   }
 
-  Future<String> getDatabaseFilePath() async {
-    final dbPath = await getDatabasesPath();
-    return join(dbPath, 'et_peachtree_erp_v4.db');
-  }
-
-  Future<String> backupDatabase() async {
-    final srcPath = await getDatabaseFilePath();
-    final backupPath = '$srcPath.backup';
-    final srcFile = File(srcPath);
-    if (await srcFile.exists()) {
-      await srcFile.copy(backupPath);
-    }
-    return backupPath;
-  }
-
-  Future<bool> restoreDatabase() async {
-    final destPath = await getDatabaseFilePath();
-    final backupPath = '$destPath.backup';
-    final backupFile = File(backupPath);
-    if (await backupFile.exists()) {
-      if (_database != null) {
-        await _database!.close();
-        _database = null;
-      }
-      await backupFile.copy(destPath);
-      await database;
-      return true;
-    }
-    return false;
-  }
-
-  Future<Database> _initDB(String filePath) async {
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, filePath);
+  Future<Database> _initDatabase() async {
+    String path = join(await getDatabasesPath(), 'et_tax_audit_v2.db');
     return await openDatabase(
       path,
-      version: 3,
-      onCreate: _createDB,
-      onUpgrade: _onUpgrade,
+      version: 1,
+      onCreate: _onCreate,
     );
   }
 
-  Future _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    await _createTables(db);
-  }
-
-  Future _createDB(Database db, int version) async {
-    await _createTables(db);
-  }
-
-  Future _createTables(Database db) async {
+  Future<void> _onCreate(Database db, int version) async {
+    // 1. Company Profile
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS company (
+      CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        tin TEXT NOT NULL,
+        name TEXT,
+        tin TEXT,
         vat_number TEXT,
         address TEXT,
-        tax_category TEXT DEFAULT 'Category A',
-        taxpayer_category TEXT DEFAULT 'Category A',
-        business_type TEXT DEFAULT 'Merchandise',
-        entity_type TEXT DEFAULT 'PLC',
-        is_vat_registered INTEGER DEFAULT 1,
-        fiscal_year_start TEXT DEFAULT '2018-01-01',
-        capital REAL DEFAULT 0.0
+        category TEXT,
+        entity_type TEXT
       )
     ''');
 
+    // 2. Users & Security Password
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS app_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS chart_of_accounts (
-        account_code TEXT PRIMARY KEY,
-        account_name TEXT NOT NULL,
-        account_type TEXT NOT NULL,
-        ifrs_category TEXT NOT NULL,
-        normal_balance TEXT NOT NULL
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS journal_entries (
+      CREATE TABLE users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        entry_date TEXT NOT NULL,
-        fiscal_year INTEGER NOT NULL,
-        fiscal_month INTEGER NOT NULL,
-        reference_no TEXT NOT NULL,
-        description TEXT NOT NULL,
-        account_code TEXT NOT NULL,
-        debit REAL DEFAULT 0.0,
-        credit REAL DEFAULT 0.0,
-        source_module TEXT NOT NULL
+        username TEXT UNIQUE,
+        password TEXT,
+        role TEXT
       )
     ''');
 
+    // 3. Chart of Accounts (Customizable Type & IFRS Classification)
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS parties (
+      CREATE TABLE chart_of_accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        party_type TEXT NOT NULL,
-        name TEXT NOT NULL,
+        account_id TEXT UNIQUE,
+        description TEXT,
+        account_type TEXT,
+        ifrs_category TEXT,
+        normal_balance TEXT,
+        beginning_balance REAL DEFAULT 0
+      )
+    ''');
+
+    // 4. Parties (Customers & Vendors with Address, Credit Limit, License/TIN status)
+    await db.execute('''
+      CREATE TABLE parties (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        party_type TEXT, -- 'Customer' or 'Vendor'
+        name TEXT,
         tin TEXT,
-        phone TEXT,
         address TEXT,
-        has_valid_license INTEGER DEFAULT 1,
-        credit_limit REAL DEFAULT 0.0
+        phone TEXT,
+        credit_limit REAL DEFAULT 0,
+        has_valid_license INTEGER DEFAULT 1
       )
     ''');
-        await db.execute('''
-      CREATE TABLE IF NOT EXISTS employees (
+
+    // 5. Inventory (With On-Hand Qty and On-Hand Total Value/Amount)
+    await db.execute('''
+      CREATE TABLE inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        emp_code TEXT UNIQUE NOT NULL,
-        full_name TEXT NOT NULL,
-        tin TEXT,
+        item_code TEXT UNIQUE,
+        description TEXT,
+        unit_cost REAL DEFAULT 0,
+        selling_price REAL DEFAULT 0,
+        qty_on_hand REAL DEFAULT 0,
+        on_hand_amount REAL DEFAULT 0,
+        vat_type TEXT DEFAULT '15% Standard'
+      )
+    ''');
+
+    // 6. Fixed Assets (Linked to Chart of Accounts)
+    await db.execute('''
+      CREATE TABLE fixed_assets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_account_id TEXT,
+        asset_name TEXT,
+        purchase_date TEXT,
+        cost REAL,
+        depreciation_rate REAL,
+        accumulated_depreciation REAL DEFAULT 0
+      )
+    ''');
+
+    // 7. Employees (Linked to Payroll)
+    await db.execute('''
+      CREATE TABLE employees (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        emp_id TEXT UNIQUE,
+        full_name TEXT,
         position TEXT,
-        basic_salary REAL NOT NULL,
-        transport_non_tax REAL DEFAULT 0.0,
-        housing_allowance REAL DEFAULT 0.0,
-        position_allowance REAL DEFAULT 0.0,
-        other_taxable_allowance REAL DEFAULT 0.0,
-        is_active INTEGER DEFAULT 1
+        basic_salary REAL,
+        transport_allowance REAL DEFAULT 0,
+        other_allowance REAL DEFAULT 0,
+        overtime_earnings REAL DEFAULT 0
       )
     ''');
 
+    // 8. Transactions (Sales & Purchases)
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS inventory (
+      CREATE TABLE transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        item_code TEXT UNIQUE NOT NULL,
-        item_name TEXT NOT NULL,
-        unit TEXT DEFAULT 'Pcs',
-        cost_price REAL DEFAULT 0.0,
-        selling_price REAL DEFAULT 0.0,
-        qty_on_hand REAL DEFAULT 0.0,
-        reorder_level REAL DEFAULT 5.0
+        trans_type TEXT, -- 'Sale' or 'Purchase'
+        date TEXT,
+        reference_no TEXT,
+        party_name TEXT,
+        party_tin TEXT,
+        item_category TEXT, -- 'Inventory', 'Operating Expense', 'Fixed Asset'
+        description TEXT,
+        quantity REAL DEFAULT 1,
+        unit_price REAL DEFAULT 0,
+        subtotal REAL,
+        vat_type TEXT,
+        vat_amount REAL,
+        wht_rate REAL DEFAULT 0,
+        wht_amount REAL DEFAULT 0,
+        total_amount REAL,
+        payment_method TEXT
       )
     ''');
 
+    // 9. Payroll Runs (Payroll Register Sheet data)
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS transactions (
+      CREATE TABLE payroll_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        tx_date TEXT NOT NULL,
-        fiscal_year INTEGER NOT NULL,
-        fiscal_month INTEGER NOT NULL,
-        tx_type TEXT NOT NULL,
-        supply_category TEXT NOT NULL,
-        vat_type TEXT NOT NULL,
-        invoice_no TEXT NOT NULL,
-        counterparty_name TEXT NOT NULL,
-        counterparty_tin TEXT,
-        has_valid_license INTEGER DEFAULT 1,
-        taxable_amount REAL NOT NULL,
-        vat_amount REAL DEFAULT 0.0,
-        wht_amount REAL DEFAULT 0.0,
-        net_total REAL NOT NULL,
-        payment_method TEXT DEFAULT 'Bank Transfer'
+        pay_period TEXT,
+        emp_id TEXT,
+        emp_name TEXT,
+        basic_salary REAL,
+        taxable_allowance REAL,
+        non_taxable_allowance REAL,
+        overtime REAL,
+        gross_pay REAL,
+        income_tax REAL,
+        employee_pension REAL,
+        employer_pension REAL,
+        net_pay REAL
       )
     ''');
 
+    // 10. Journal Entries
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS payroll_runs (
+      CREATE TABLE journal_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        pay_date TEXT NOT NULL,
-        fiscal_year INTEGER NOT NULL,
-        fiscal_month INTEGER NOT NULL,
-        employee_name TEXT NOT NULL,
-        employee_tin TEXT,
-        basic_salary REAL NOT NULL,
-        transport_non_tax REAL DEFAULT 0.0,
-        per_diem_non_tax REAL DEFAULT 0.0,
-        medical_uniform_non_tax REAL DEFAULT 0.0,
-        housing_allowance REAL DEFAULT 0.0,
-        position_allowance REAL DEFAULT 0.0,
-        bonus_commission REAL DEFAULT 0.0,
-        taxable_allowance REAL DEFAULT 0.0,
-        non_taxable_allowance REAL DEFAULT 0.0,
-        overtime REAL DEFAULT 0.0,
-        gross_pay REAL NOT NULL,
-        income_tax REAL NOT NULL,
-        employee_pension_7 REAL NOT NULL,
-        employer_pension_11 REAL NOT NULL,
-        net_pay REAL NOT NULL
+        date TEXT,
+        reference TEXT,
+        account_id TEXT,
+        account_name TEXT,
+        description TEXT,
+        debit REAL DEFAULT 0,
+        credit REAL DEFAULT 0
       )
     ''');
-
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS fixed_assets (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        asset_code TEXT UNIQUE NOT NULL,
-        asset_name TEXT NOT NULL,
-        asset_category TEXT NOT NULL,
-        purchase_date TEXT NOT NULL,
-        cost REAL NOT NULL,
-        depreciation_rate REAL NOT NULL,
-        accumulated_depreciation REAL DEFAULT 0.0
-      )
-    ''');
-  }
-    static const List<String> peachtreeAccountTypes = [
-    'Cash',
-    'Accounts Receivable',
-    'Inventory',
-    'Other Current Assets',
-    'Fixed Assets',
-    'Accumulated Depreciation',
-    'Accounts Payable',
-    'Other Current Liabilities',
-    'Long-Term Liabilities',
-    "Equity - Doesn't Close",
-    'Equity - Retained Earnings',
-    'Equity - Gets Closed',
-    'Income',
-    'Cost of Sales',
-    'Expenses',
-  ];
-
-  Future<int> insertCustomAccount({
-    required String accountCode,
-    required String accountName,
-    required String accountType,
-  }) async {
-    final db = await database;
-
-    String ifrsCategory = 'Current Assets';
-    String normalBalance = 'Debit';
-
-    switch (accountType) {
-      case 'Cash':
-      case 'Accounts Receivable':
-      case 'Inventory':
-      case 'Other Current Assets':
-        ifrsCategory = 'Current Assets';
-        normalBalance = 'Debit';
-        break;
-      case 'Fixed Assets':
-        ifrsCategory = 'Non-Current Assets';
-        normalBalance = 'Debit';
-        break;
-      case 'Accumulated Depreciation':
-        ifrsCategory = 'Non-Current Assets';
-        normalBalance = 'Credit';
-        break;
-      case 'Accounts Payable':
-      case 'Other Current Liabilities':
-        ifrsCategory = 'Current Liabilities';
-        normalBalance = 'Credit';
-        break;
-      case 'Long-Term Liabilities':
-        ifrsCategory = 'Non-Current Liabilities';
-        normalBalance = 'Credit';
-        break;
-      case "Equity - Doesn't Close":
-      case 'Equity - Retained Earnings':
-        ifrsCategory = 'Equity';
-        normalBalance = 'Credit';
-        break;
-      case 'Equity - Gets Closed':
-        ifrsCategory = 'Equity';
-        normalBalance = 'Debit';
-        break;
-      case 'Income':
-        ifrsCategory = 'Revenue';
-        normalBalance = 'Credit';
-        break;
-      case 'Cost of Sales':
-        ifrsCategory = 'Cost of Sales';
-        normalBalance = 'Debit';
-        break;
-      case 'Expenses':
-        ifrsCategory = 'Operating Expenses';
-        normalBalance = 'Debit';
-        break;
-    }
-
-    return await db.insert(
-      'chart_of_accounts',
-      {
-        'account_code': accountCode.trim(),
-        'account_name': accountName.trim(),
-        'account_type': accountType,
-        'ifrs_category': ifrsCategory,
-        'normal_balance': normalBalance,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
-    Future<int> postJournalLine({
-    String? date,
-    String? entryDate,
-    int? fiscalYear,
-    int? fiscalMonth,
-    String? referenceNo,
-    String? refNo,
-    required String description,
-    required String accountCode,
-    double debit = 0.0,
-    double credit = 0.0,
-    String sourceModule = 'General',
-  }) async {
-    final db = await database;
-    final finalDate = date ?? entryDate ?? DateTime.now().toIso8601String().split('T')[0];
-    final parsedDate = DateTime.tryParse(finalDate) ?? DateTime.now();
-
-    return await db.insert('journal_entries', {
-      'entry_date': finalDate,
-      'fiscal_year': fiscalYear ?? parsedDate.year,
-      'fiscal_month': fiscalMonth ?? parsedDate.month,
-      'reference_no': referenceNo ?? refNo ?? 'REF-${DateTime.now().millisecondsSinceEpoch}',
-      'description': description,
-      'account_code': accountCode,
-      'debit': debit,
-      'credit': credit,
-      'source_module': sourceModule,
-    });
   }
 }
+
