@@ -55,7 +55,7 @@ class SecurityGateScreen extends StatefulWidget {
 }
 
 class _SecurityGateScreenState extends State<SecurityGateScreen> {
-  final DatabaseHelper _dbHelper = DatabaseHelper();
+  final DatabaseHelper _dbHelper = DatabaseHelper.instance;
   bool _checking = true;
   final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
@@ -179,7 +179,7 @@ class MainDashboardScreen extends StatefulWidget {
 }
 
 class _MainDashboardScreenState extends State<MainDashboardScreen> {
-  final DatabaseHelper _dbHelper = DatabaseHelper();
+  final DatabaseHelper _dbHelper = DatabaseHelper.instance;
   Map<String, dynamic>? _companyData;
   bool _isLoading = true;
 
@@ -425,7 +425,8 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
             tooltip: 'License & Activation',
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const ActivationScreen()),
+      MaterialPageRoute(  builder: (_) => const ActivationScreen(nextScreen: MainDashboardScreen()),
+), 
             ),
           ),
         ],
