@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
 import 'database_helper.dart';
 
 class PurchasesScreen extends StatefulWidget {
@@ -14,7 +15,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
   List<Map<String, dynamic>> _purchases = [];
   List<Map<String, dynamic>> _vendors = [];
   List<Map<String, dynamic>> _inventory = [];
-  List<Map<String, dynamic>> _expenseAccounts = [];
+  List<Map<String, dynamic>> _accounts = [];
 
   @override
   void initState() {
@@ -32,11 +33,11 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     final vendList = await db.query(
       'parties',
       where: "party_type = 'Vendor'",
-      orderBy: 'name ASC',
+      orderBy: 'id ASC',
     );
     final invList = await db.query(
       'inventory',
-      orderBy: 'description ASC',
+      orderBy: 'id ASC',
     );
     final accList = await db.query(
       'chart_of_accounts',
@@ -47,22 +48,94 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       _purchases = purList;
       _vendors = vendList;
       _inventory = invList;
-      _expenseAccounts = accList;
+      _accounts = accList;
     });
   }
 
-  Future<Map<String, dynamic>?> _showQuickAddVendorDialog() async {
+  Future<String?> _showQuickAddAccountDialog() async {
+    final idCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    String accType = 'Expense';
+
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Add New Purchase Category (COA)'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: idCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Account ID (e.g. 5310) *',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Purchase / Expense Category Name *',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                value: accType,
+                decoration: const InputDecoration(
+                  labelText: 'Account Type',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'Expense', child: Text('Expense')),
+                  DropdownMenuItem(value: 'Asset', child: Text('Asset / Stock')),
+                ],
+                onChanged: (v) => setS(() => accType = v!),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, null),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (idCtrl.text.trim().isEmpty ||
+                    nameCtrl.text.trim().isEmpty) return;
+                final db = await _dbHelper.database;
+                await db.insert(
+                  'chart_of_accounts',
+                  {
+                    'account_id': idCtrl.text.trim(),
+                    'account_name': nameCtrl.text.trim(),
+                    'account_type': accType,
+                  },
+                  conflictAlgorithm: ConflictAlgorithm.replace,
+                );
+                await _loadData();
+                if (ctx.mounted) Navigator.pop(ctx, idCtrl.text.trim());
+              },
+              child: const Text('Save & Select'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+    Future<Map<String, dynamic>?> _showQuickAddVendorDialog() async {
     final nameCtrl = TextEditingController();
     final tinCtrl = TextEditingController();
-    final addrCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     bool hasValidLicense = true;
 
     return showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Quick Add New Vendor'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Quick Add Vendor'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -70,7 +143,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Vendor / Supplier Name *',
+                    labelText: 'Vendor Name *',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -79,15 +152,15 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                   controller: tinCtrl,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                    labelText: 'Vendor TIN Number',
+                    labelText: 'TIN Number',
                     border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
-                  controller: addrCtrl,
+                  controller: emailCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Address',
+                    labelText: 'Email',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -99,39 +172,39 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                     border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Valid License & TIN'),
-                  subtitle: Text(hasValidLicense ? '3% WHT Rate' : '30% WHT Penalty'),
+                  title: const Text('Valid Trade License'),
+                  subtitle: Text(hasValidLicense ? '3% WHT' : '30% WHT'),
                   value: hasValidLicense,
-                  onChanged: (val) => setDialogState(() => hasValidLicense = val),
+                  onChanged: (v) => setS(() => hasValidLicense = v),
                 ),
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, null),
+              onPressed: () => Navigator.pop(ctx, null),
               child: const Text('Cancel'),
             ),
             ElevatedButton(
               onPressed: () async {
                 if (nameCtrl.text.trim().isEmpty) return;
                 final db = await _dbHelper.database;
-                final newVendor = {
+                final vend = {
                   'party_type': 'Vendor',
                   'name': nameCtrl.text.trim(),
                   'tin': tinCtrl.text.trim(),
-                  'address': addrCtrl.text.trim(),
+                  'email': emailCtrl.text.trim(),
                   'phone': phoneCtrl.text.trim(),
+                  'address': 'Addis Ababa',
                   'credit_limit': 0.0,
                   'has_valid_license': hasValidLicense ? 1 : 0,
                 };
-                final id = await db.insert('parties', newVendor);
-                newVendor['id'] = id;
+                final id = await db.insert('parties', vend);
+                vend['id'] = id;
                 await _loadData();
-                if (context.mounted) Navigator.pop(context, newVendor);
+                if (ctx.mounted) Navigator.pop(ctx, vend);
               },
               child: const Text('Save & Select'),
             ),
@@ -140,12 +213,14 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       ),
     );
   }
-    void _showPurchaseDialog([Map<String, dynamic>? existing]) {
+
+  void _showPurchaseDialog([Map<String, dynamic>? existing]) {
     final dateCtrl = TextEditingController(
-      text: existing?['date'] ?? DateTime.now().toIso8601String().split('T').first,
+      text: existing?['date'] ??
+          DateTime.now().toIso8601String().split('T').first,
     );
     final refCtrl = TextEditingController(
-      text: existing?['reference_no'] ??
+      text: existing?['fs_no'] ??
           'PUR-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
     );
     final descCtrl = TextEditingController(
@@ -157,16 +232,20 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     final amountCtrl = TextEditingController(
       text: (existing?['base_amount'] ?? '').toString(),
     );
+    final paidCtrl = TextEditingController(
+      text: (existing?['paid_amount'] ?? '').toString(),
+    );
 
-    int? selectedVendorId = existing?['party_id'];
+    int? selectedVendorId = existing?['party_id'] ??
+        (_vendors.isNotEmpty ? _vendors.first['id'] as int : null);
     int? selectedInventoryId = existing?['inventory_id'];
     String selectedAccountId = existing?['account_id'] ??
-        (_expenseAccounts.isNotEmpty
-            ? _expenseAccounts.first['account_id'].toString()
-            : '5000');
+        (_accounts.any((a) => a['account_id'] == '1300')
+            ? '1300'
+            : (_accounts.isNotEmpty
+                ? _accounts.first['account_id'].toString()
+                : '5300'));
 
-    String purchaseCategory =
-        existing?['inventory_id'] != null ? 'Inventory' : 'Expense';
     String vatType = existing?['vat_type'] ?? 'Standard 15%';
     String whtMode = '3% WHT';
     String paymentMethod = existing?['payment_method'] ?? 'Cash';
@@ -182,8 +261,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
         whtMode = '3% WHT';
       }
     }
-
-    showDialog(
+        showDialog(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
@@ -193,10 +271,17 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
           final double whtAmt = whtMode == '3% WHT'
               ? baseAmt * 0.03
               : (whtMode == '30% WHT' ? baseAmt * 0.30 : 0.0);
-          final double netTotal = (baseAmt + vatAmt) - whtAmt;
+          final double netPayable = (baseAmt + vatAmt) - whtAmt;
+
+          final double paidAmt = paidCtrl.text.isEmpty
+              ? netPayable
+              : (double.tryParse(paidCtrl.text) ?? 0.0);
+          final double balanceDue =
+              (netPayable - paidAmt) < 0 ? 0.0 : (netPayable - paidAmt);
 
           return AlertDialog(
-            title: Text(existing == null ? 'Record Purchase' : 'Edit Purchase'),
+            title: Text(
+                existing == null ? 'New Purchase / Expense' : 'Edit Purchase'),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -209,14 +294,13 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                               ? selectedVendorId
                               : null,
                           decoration: const InputDecoration(
-                            labelText: 'Select Vendor *',
+                            labelText: 'Vendor (Default Selected)',
                             border: OutlineInputBorder(),
                           ),
                           items: _vendors
                               .map((v) => DropdownMenuItem<int>(
                                     value: v['id'] as int,
-                                    child: Text(
-                                        '${v['name']} (${v['tin'] ?? 'No TIN'})'),
+                                    child: Text('${v['name']}'),
                                   ))
                               .toList(),
                           onChanged: (val) {
@@ -231,10 +315,9 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                           },
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       IconButton.filled(
                         icon: const Icon(Icons.person_add),
-                        tooltip: 'Quick Add Vendor',
                         onPressed: () async {
                           final added = await _showQuickAddVendorDialog();
                           if (added != null) {
@@ -266,61 +349,72 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                         child: TextField(
                           controller: refCtrl,
                           decoration: const InputDecoration(
-                            labelText: 'Invoice / Ref No.',
+                            labelText: 'FS / Receipt No. *',
                             border: OutlineInputBorder(),
                           ),
                         ),
                       ),
                     ],
                   ),
-                                    const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    value: purchaseCategory,
-                    decoration: const InputDecoration(
-                      labelText: 'Purchase Type',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'Inventory', child: Text('Inventory Stock')),
-                      DropdownMenuItem(
-                          value: 'Expense', child: Text('Operating Expense')),
-                    ],
-                    onChanged: (val) =>
-                        setDialogState(() => purchaseCategory = val!),
-                  ),
                   const SizedBox(height: 10),
-                  if (purchaseCategory == 'Inventory') ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: _accounts.any((a) =>
+                                  a['account_id'].toString() ==
+                                  selectedAccountId)
+                              ? selectedAccountId
+                              : null,
+                          decoration: const InputDecoration(
+                            labelText: 'Purchase Category (COA) *',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: _accounts
+                              .map((acc) => DropdownMenuItem<String>(
+                                    value: acc['account_id'].toString(),
+                                    child: Text(
+                                        '${acc['account_id']} - ${acc['account_name']}'),
+                                  ))
+                              .toList(),
+                          onChanged: (val) =>
+                              setDialogState(() => selectedAccountId = val!),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton.filled(
+                        icon: const Icon(Icons.add),
+                        tooltip: 'Add New Purchase Category to COA',
+                        onPressed: () async {
+                          final newId = await _showQuickAddAccountDialog();
+                          if (newId != null) {
+                            setDialogState(() => selectedAccountId = newId);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                                    if (selectedAccountId == '1300' && _inventory.isNotEmpty) ...[
+                    const SizedBox(height: 10),
                     Row(
                       children: [
                         Expanded(
                           flex: 2,
                           child: DropdownButtonFormField<int>(
-                            value: _inventory.any(
-                                    (i) => i['id'] == selectedInventoryId)
-                                ? selectedInventoryId
-                                : null,
+                            value: selectedInventoryId ??
+                                (_inventory.first['id'] as int),
                             decoration: const InputDecoration(
-                              labelText: 'Inventory Item',
+                              labelText: 'Stock Item to Increase',
                               border: OutlineInputBorder(),
                             ),
                             items: _inventory
-                                .map((item) => DropdownMenuItem<int>(
-                                      value: item['id'] as int,
-                                      child: Text(
-                                        '${item['description']} (Qty: ${item['quantity'] ?? 0})',
-                                      ),
+                                .map((i) => DropdownMenuItem<int>(
+                                      value: i['id'] as int,
+                                      child: Text('${i['description']}'),
                                     ))
                                 .toList(),
-                            onChanged: (val) {
-                              setDialogState(() {
-                                selectedInventoryId = val;
-                                final item = _inventory
-                                    .firstWhere((i) => i['id'] == val);
-                                descCtrl.text =
-                                    item['description']?.toString() ?? '';
-                              });
-                            },
+                            onChanged: (val) =>
+                                setDialogState(() => selectedInventoryId = val),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -336,33 +430,12 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                  ] else ...[
-                    DropdownButtonFormField<String>(
-                      value: _expenseAccounts.any((a) =>
-                              a['account_id'].toString() == selectedAccountId)
-                          ? selectedAccountId
-                          : null,
-                      decoration: const InputDecoration(
-                        labelText: 'Account (Chart of Accounts)',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: _expenseAccounts
-                          .map((acc) => DropdownMenuItem<String>(
-                                value: acc['account_id'].toString(),
-                                child: Text(
-                                    '${acc['account_id']} - ${acc['account_name'] ?? acc['description'] ?? ''}'),
-                              ))
-                          .toList(),
-                      onChanged: (val) =>
-                          setDialogState(() => selectedAccountId = val!),
-                    ),
-                    const SizedBox(height: 10),
                   ],
+                  const SizedBox(height: 10),
                   TextField(
                     controller: descCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Description',
+                      labelText: 'Description / Memo',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -372,7 +445,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     decoration: const InputDecoration(
-                      labelText: 'Base Amount (Before VAT) *',
+                      labelText: 'Taxable Base Amount *',
                       border: OutlineInputBorder(),
                       prefixText: 'ETB ',
                     ),
@@ -394,7 +467,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                             DropdownMenuItem(
                                 value: 'Zero Rated 0%', child: Text('0% VAT')),
                             DropdownMenuItem(
-                                value: 'Exempt', child: Text('Exempt')),
+                                value: 'Exempt', child: Text('Exempt (No VAT)')),
                           ],
                           onChanged: (val) =>
                               setDialogState(() => vatType = val!),
@@ -423,25 +496,44 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    value: paymentMethod,
-                    decoration: const InputDecoration(
-                      labelText: 'Payment Method',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'Cash', child: Text('Cash')),
-                      DropdownMenuItem(
-                          value: 'Bank Transfer',
-                          child: Text('Bank Transfer')),
-                      DropdownMenuItem(
-                          value: 'Credit (A/P)',
-                          child: Text('Credit (Accounts Payable)')),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: paidCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Partial Pay (Paid Now)',
+                            hintText: 'Leave blank for Full',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setDialogState(() {}),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: paymentMethod,
+                          decoration: const InputDecoration(
+                            labelText: 'Payment Mode',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                                value: 'Cash', child: Text('Cash')),
+                            DropdownMenuItem(
+                                value: 'Bank', child: Text('Bank Transfer')),
+                            DropdownMenuItem(
+                                value: 'Credit', child: Text('Credit (A/P)')),
+                          ],
+                          onChanged: (val) =>
+                              setDialogState(() => paymentMethod = val!),
+                        ),
+                      ),
                     ],
-                    onChanged: (val) =>
-                        setDialogState(() => paymentMethod = val!),
                   ),
-                                    const SizedBox(height: 12),
+                  const SizedBox(height: 12),
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
@@ -450,107 +542,190 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                     ),
                     child: Column(
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text('Input VAT:'),
-                            Text('ETB ${vatAmt.toStringAsFixed(2)}'),
-                          ],
-                        ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text('Withholding Tax:'),
-                            Text('- ETB ${whtAmt.toStringAsFixed(2)}'),
-                          ],
-                        ),
+                        _row('Input VAT (15%):',
+                            'ETB ${vatAmt.toStringAsFixed(2)}'),
+                        _row('Less WHT Deducted:',
+                            '- ETB ${whtAmt.toStringAsFixed(2)}'),
                         const Divider(),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text('Net Payable:',
-                                style: TextStyle(fontWeight: FontWeight.bold)),
-                            Text(
-                              'ETB ${netTotal.toStringAsFixed(2)}',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
+                        _row('Total Net Payable:',
+                            'ETB ${netPayable.toStringAsFixed(2)}',
+                            bold: true),
+                        _row('Paid Now:',
+                            'ETB ${paidAmt.toStringAsFixed(2)}'),
+                        _row('Remaining Balance (A/P):',
+                            'ETB ${balanceDue.toStringAsFixed(2)}',
+                            bold: true),
                       ],
                     ),
                   ),
                 ],
               ),
             ),
-            actions: [
+                        actions: [
               TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel')),
               ElevatedButton(
                 onPressed: () async {
                   if (baseAmt <= 0) return;
                   final db = await _dbHelper.database;
 
-                  final vendor = _vendors.firstWhere(
+                  final vend = _vendors.firstWhere(
                     (v) => v['id'] == selectedVendorId,
-                    orElse: () => {'name': 'Cash Vendor', 'tin': ''},
+                    orElse: () => {'name': 'General Supplier', 'tin': ''},
+                  );
+                  final acc = _accounts.firstWhere(
+                    (a) => a['account_id'].toString() == selectedAccountId,
+                    orElse: () => {'account_name': 'Operating Expense'},
                   );
 
                   final double qty = double.tryParse(qtyCtrl.text) ?? 1.0;
+                  final String fsNo = refCtrl.text.trim();
+                  final String dateStr = dateCtrl.text.trim();
+                  final String descStr = descCtrl.text.trim().isEmpty
+                      ? acc['account_name'].toString()
+                      : descCtrl.text.trim();
 
                   final row = {
                     'trans_type': 'Purchase',
-                    'date': dateCtrl.text.trim(),
-                    'reference_no': refCtrl.text.trim(),
+                    'date': dateStr,
+                    'reference_no': fsNo,
+                    'fs_no': fsNo,
                     'party_id': selectedVendorId,
-                    'party_name': vendor['name'],
-                    'party_tin': vendor['tin'] ?? '',
-                    'inventory_id': purchaseCategory == 'Inventory'
-                        ? selectedInventoryId
+                    'party_name': vend['name'],
+                    'party_tin': vend['tin'] ?? '',
+                    'inventory_id': selectedAccountId == '1300'
+                        ? (selectedInventoryId ??
+                            (_inventory.isNotEmpty
+                                ? _inventory.first['id']
+                                : null))
                         : null,
-                    'account_id': purchaseCategory == 'Expense'
-                        ? selectedAccountId
-                        : '1300',
-                    'description': descCtrl.text.trim(),
+                    'account_id': selectedAccountId,
+                    'category_name': acc['account_name'],
+                    'description': descStr,
                     'quantity': qty,
                     'vat_type': vatType,
                     'base_amount': baseAmt,
                     'vat_amount': vatAmt,
                     'wht_amount': whtAmt,
-                    'total_amount': netTotal,
+                    'total_amount': netPayable,
+                    'paid_amount': paidAmt,
+                    'balance_due': balanceDue,
                     'payment_method': paymentMethod,
                   };
 
                   if (existing == null) {
                     await db.insert('transactions', row);
 
-                    if (purchaseCategory == 'Inventory' &&
-                        selectedInventoryId != null) {
-                      final inv = _inventory
-                          .firstWhere((i) => i['id'] == selectedInventoryId);
-                      final oldQty = (inv['quantity'] as num?)?.toDouble() ?? 0.0;
+                    if (selectedAccountId == '1300' && _inventory.isNotEmpty) {
+                      final invId =
+                          selectedInventoryId ?? (_inventory.first['id'] as int);
+                      final inv =
+                          _inventory.firstWhere((i) => i['id'] == invId);
+                      final oldQty =
+                          (inv['quantity'] as num?)?.toDouble() ?? 0.0;
                       await db.update(
                         'inventory',
                         {'quantity': oldQty + qty},
                         where: 'id = ?',
-                        whereArgs: [selectedInventoryId],
+                        whereArgs: [invId],
+                      );
+                    }
+
+                    await _dbHelper.saveSourceDocument(
+                      docDate: dateStr,
+                      docType: vatAmt > 0
+                          ? 'VAT Purchase / Expense Voucher'
+                          : 'Non-VAT Purchase / Expense Voucher',
+                      fsNo: fsNo,
+                      referenceNo: fsNo,
+                      partyName: vend['name'].toString(),
+                      partyTin: vend['tin']?.toString() ?? '',
+                      description: descStr,
+                      hasVat: vatAmt > 0,
+                      baseAmount: baseAmt,
+                      vatAmount: vatAmt,
+                      whtAmount: whtAmt,
+                      netAmount: netPayable,
+                      paidAmount: paidAmt,
+                      balanceDue: balanceDue,
+                      paymentMethod: paymentMethod,
+                    );
+
+                    await _dbHelper.postJournalLine(
+                      date: dateStr,
+                      referenceNo: fsNo,
+                      fsNo: fsNo,
+                      accountId: selectedAccountId,
+                      accountName: acc['account_name'].toString(),
+                      description: descStr,
+                      debit: baseAmt,
+                      credit: 0,
+                      sourceType: 'Purchase',
+                    );
+                    if (vatAmt > 0) {
+                      await _dbHelper.postJournalLine(
+                        date: dateStr,
+                        referenceNo: fsNo,
+                        fsNo: fsNo,
+                        accountId: '1400',
+                        accountName: 'VAT Receivable (Input VAT)',
+                        description: 'Input VAT 15% - $fsNo',
+                        debit: vatAmt,
+                        credit: 0,
+                        sourceType: 'Purchase',
+                      );
+                    }
+                    if (whtAmt > 0) {
+                      await _dbHelper.postJournalLine(
+                        date: dateStr,
+                        referenceNo: fsNo,
+                        fsNo: fsNo,
+                        accountId: '2200',
+                        accountName: 'Withholding Tax Payable',
+                        description: 'WHT Withheld from Vendor - $fsNo',
+                        debit: 0,
+                        credit: whtAmt,
+                        sourceType: 'Purchase',
+                      );
+                    }
+                    if (paidAmt > 0) {
+                      await _dbHelper.postJournalLine(
+                        date: dateStr,
+                        referenceNo: fsNo,
+                        fsNo: fsNo,
+                        accountId: paymentMethod == 'Bank' ? '1010' : '1000',
+                        accountName: paymentMethod == 'Bank'
+                            ? 'Cash at Bank'
+                            : 'Cash on Hand',
+                        description: 'Purchase Cash/Bank Paid - $fsNo',
+                        debit: 0,
+                        credit: paidAmt,
+                        sourceType: 'Purchase',
+                      );
+                    }
+                    if (balanceDue > 0) {
+                      await _dbHelper.postJournalLine(
+                        date: dateStr,
+                        referenceNo: fsNo,
+                        fsNo: fsNo,
+                        accountId: '2000',
+                        accountName: 'Accounts Payable',
+                        description: 'Partial Purchase Payable - $fsNo',
+                        debit: 0,
+                        credit: balanceDue,
+                        sourceType: 'Purchase',
                       );
                     }
                   } else {
-                    await db.update(
-                      'transactions',
-                      row,
-                      where: 'id = ?',
-                      whereArgs: [existing['id']],
-                    );
+                    await db.update('transactions', row,
+                        where: 'id = ?', whereArgs: [existing['id']]);
                   }
 
                   await _loadData();
                   if (context.mounted) Navigator.pop(context);
                 },
-                child: Text(existing == null ? 'Save Purchase' : 'Update'),
+                child: Text(existing == null ? 'Process Purchase' : 'Update'),
               ),
             ],
           );
@@ -559,18 +734,27 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     );
   }
 
-  Future<void> _deletePurchase(int id) async {
-    final db = await _dbHelper.database;
-    await db.delete('transactions', where: 'id = ?', whereArgs: [id]);
-    await _loadData();
+  Widget _row(String l, String v, {bool bold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(l,
+              style: TextStyle(
+                  fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
+          Text(v,
+              style: TextStyle(
+                  fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Purchases & Input VAT / WHT'),
-      ),
+      appBar: AppBar(title: const Text('Purchases & Expenses')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showPurchaseDialog(),
         icon: const Icon(Icons.add),
@@ -578,30 +762,21 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       ),
       body: _purchases.isEmpty
           ? const Center(
-              child: Text(
-                  'No purchases recorded yet. Tap "New Purchase" to start.'),
-            )
+              child: Text('No purchases yet. Tap "New Purchase" to record.'))
           : ListView.builder(
               padding: const EdgeInsets.all(12),
               itemCount: _purchases.length,
-              itemBuilder: (context, index) {
-                final item = _purchases[index];
-                final base = (item['base_amount'] as num?)?.toDouble() ?? 0.0;
-                final vat = (item['vat_amount'] as num?)?.toDouble() ?? 0.0;
-                final wht = (item['wht_amount'] as num?)?.toDouble() ?? 0.0;
-                final net = (item['total_amount'] as num?)?.toDouble() ?? 0.0;
-
+              itemBuilder: (ctx, i) {
+                final p = _purchases[i];
                 return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
                   child: ListTile(
-                    title: Text(
-                      '${item['party_name'] ?? 'Vendor'} • ${item['reference_no'] ?? ''}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
+                    title: Text('${p['party_name']} • ${p['fs_no'] ?? ''}',
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: Text(
-                      '${item['date']} | ${item['description'] ?? ''}\n'
-                      'Base: ${base.toStringAsFixed(2)} | VAT: ${vat.toStringAsFixed(2)} | WHT: ${wht.toStringAsFixed(2)}\n'
-                      'Net Payable: ETB ${net.toStringAsFixed(2)} (${item['payment_method'] ?? ''})',
+                      '${p['date']} | ${p['category_name'] ?? p['description']}\n'
+                      'Total: ETB ${(p['total_amount'] as num).toStringAsFixed(2)} | '
+                      'Paid: ${(p['paid_amount'] as num).toStringAsFixed(2)} | '
+                      'Due: ${(p['balance_due'] as num).toStringAsFixed(2)}',
                     ),
                     isThreeLine: true,
                     trailing: Row(
@@ -609,18 +784,26 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                       children: [
                         IconButton(
                           icon: const Icon(Icons.edit, color: Colors.blue),
-                          onPressed: () => _showPurchaseDialog(item),
+                          onPressed: () => _showPurchaseDialog(p),
                         ),
                         IconButton(
                           icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () => _deletePurchase(item['id'] as int),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-    );
-  }
+                          onPressed: () async {
+                            final db = await _dbHelper.database;
+                            await db.delete(
+                              'transactions',
+                              where: 'id = ?',
+                              whereArgs: [p['id']],
+                            );
+                            await _loadData();
+                            },
+),
+],
+),
+),
+);
+},
+),
+);
+}
 }
