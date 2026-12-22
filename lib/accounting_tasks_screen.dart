@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'database_helper.dart';
 
 class AccountingTasksScreen extends StatefulWidget {
@@ -13,57 +16,287 @@ class _AccountingTasksScreenState extends State<AccountingTasksScreen>
   late TabController _tabController;
   final DatabaseHelper _dbHelper = DatabaseHelper.instance;
 
+  List<Map<String, dynamic>> _docs = [];
+  List<Map<String, dynamic>> _journals = [];
   List<Map<String, dynamic>> _accounts = [];
-  List<Map<String, dynamic>> _fixedAssets = [];
-  List<Map<String, dynamic>> _journalEntries = [];
+  Map<String, dynamic>? _company;
+
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _selectedDateFilter = '';
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _loadData();
   }
 
   Future<void> _loadData() async {
     final db = await _dbHelper.database;
-    final accs = await db.query('chart_of_accounts', orderBy: 'account_id ASC');
-    final assets = await db.query('fixed_assets', orderBy: 'id DESC');
-    final journals = await db.query('journal_entries', orderBy: 'date DESC, id DESC');
+    final comp = await db.query('company', limit: 1);
+    final docsList = await db.query(
+      'source_documents',
+      orderBy: 'doc_date DESC, id DESC',
+    );
+    final jeList = await db.query(
+      'journal_entries',
+      orderBy: 'date DESC, id ASC',
+    );
+    final accList = await db.query(
+      'chart_of_accounts',
+      orderBy: 'account_id ASC',
+    );
 
     setState(() {
-      _accounts = accs;
-      _fixedAssets = assets;
-      _journalEntries = journals;
+      _company = comp.isNotEmpty ? comp.first : null;
+      _docs = docsList;
+      _journals = jeList;
+      _accounts = accList;
     });
   }
 
-    void _showJournalDialog([Map<String, dynamic>? existing]) {
-    if (_accounts.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please add accounts in Maintain -> Chart of Accounts first!')),
-      );
-      return;
-    }
+  Future<void> _printSourceDocument(Map<String, dynamic> doc) async {
+    final pdf = pw.Document();
+    final compName = _company?['name']?.toString() ?? 'Company Name';
 
-    String selectedAccId = existing?['account_id']?.toString() ??
-        _accounts.first['account_id'].toString();
-    if (!_accounts.any((a) => a['account_id'].toString() == selectedAccId)) {
-      selectedAccId = _accounts.first['account_id'].toString();
-    }
-
-    final dateCtrl = TextEditingController(
-      text: existing?['date'] ?? DateTime.now().toIso8601String().split('T').first,
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        build: (pw.Context ctx) {
+          return pw.Container(
+            padding: const pw.EdgeInsets.all(24),
+            decoration: pw.BoxDecoration(
+              border: pw.Border.all(width: 1.5),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Center(
+                  child: pw.Text(
+                    compName.toUpperCase(),
+                    style: pw.TextStyle(
+                        fontSize: 18, fontWeight: pw.FontWeight.bold),
+                  ),
+                ),
+                pw.Center(
+                  child: pw.Text(
+                    doc['doc_type']?.toString().toUpperCase() ??
+                        'SOURCE VOUCHER',
+                    style: pw.TextStyle(
+                        fontSize: 14, fontWeight: pw.FontWeight.bold),
+                  ),
+                ),
+                pw.SizedBox(height: 12),
+                pw.Divider(),
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Text('FS / Voucher No: ${doc['fs_no'] ?? ''}'),
+                    pw.Text('Date: ${doc['doc_date'] ?? ''}'),
+                  ],
+                ),
+                pw.SizedBox(height: 6),
+                pw.Text('Party / Name: ${doc['party_name'] ?? ''}'),
+                if ((doc['party_tin']?.toString() ?? '').isNotEmpty)
+                  pw.Text('Party TIN: ${doc['party_tin']}'),
+                pw.Text('Payment Mode: ${doc['payment_method'] ?? ''}'),
+                pw.SizedBox(height: 12),
+                pw.TableHelper.fromTextArray(
+                  headers: ['Description', 'Amount (ETB)'],
+                  data: [
+                    [
+                      doc['description']?.toString() ?? 'Transaction',
+                      (doc['base_amount'] as num).toStringAsFixed(2),
+                    ],
+                    if (((doc['vat_amount'] as num?) ?? 0) > 0)
+                      [
+                        'VAT (15%)',
+                        (doc['vat_amount'] as num).toStringAsFixed(2),
+                      ],
+                    if (((doc['wht_amount'] as num?) ?? 0) > 0)
+                      [
+                        'Less: WHT / Tax Deducted',
+                        '- ${(doc['wht_amount'] as num).toStringAsFixed(2)}',
+                      ],
+                    [
+                      'Total Net Amount',
+                      (doc['net_amount'] as num).toStringAsFixed(2),
+                    ],
+                    [
+                      'Paid / Received Amount',
+                      (doc['paid_amount'] as num).toStringAsFixed(2),
+                    ],
+                    [
+                      'Remaining Balance Due',
+                      (doc['balance_due'] as num).toStringAsFixed(2),
+                    ],
+                  ],
+                ),
+                pw.Spacer(),
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Text('Prepared By: _______________'),
+                    pw.Text('Approved By: _______________'),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
-    final refCtrl = TextEditingController(text: existing?['reference'] ?? 'JV-001');
-    final descCtrl = TextEditingController(text: existing?['description'] ?? '');
-    final debitCtrl = TextEditingController(text: (existing?['debit'] ?? 0).toString());
-    final creditCtrl = TextEditingController(text: (existing?['credit'] ?? 0).toString());
+
+    await Printing.layoutPdf(onLayout: (format) async => pdf.save());
+  }
+    Future<void> _settleRemainingBalance(Map<String, dynamic> doc) async {
+    final double due = (doc['balance_due'] as num?)?.toDouble() ?? 0.0;
+    if (due <= 0) return;
+
+    final payCtrl = TextEditingController(text: due.toStringAsFixed(2));
+    final dateCtrl = TextEditingController(
+        text: DateTime.now().toIso8601String().split('T').first);
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Settle Balance: ${doc['fs_no']}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Remaining Balance: ETB ${due.toStringAsFixed(2)}'),
+            const SizedBox(height: 10),
+            TextField(
+              controller: dateCtrl,
+              decoration: const InputDecoration(
+                  labelText: 'Settlement Date', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: payCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                  labelText: 'Amount Paid / Received Now',
+                  border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () async {
+              final amt = double.tryParse(payCtrl.text) ?? 0.0;
+              if (amt <= 0) return;
+              final db = await _dbHelper.database;
+              final newPaid = ((doc['paid_amount'] as num).toDouble()) + amt;
+              final newDue = (due - amt) < 0 ? 0.0 : (due - amt);
+              final isSale = doc['doc_type'].toString().contains('Sales');
+              final newRef =
+                  'SET-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+
+              await db.update(
+                'source_documents',
+                {'paid_amount': newPaid, 'balance_due': newDue},
+                where: 'id = ?',
+                whereArgs: [doc['id']],
+              );
+
+              await _dbHelper.saveSourceDocument(
+                docDate: dateCtrl.text.trim(),
+                docType: isSale
+                    ? 'Cash Receipt Voucher (A/R Collection)'
+                    : 'Payment Voucher (A/P Settlement)',
+                fsNo: newRef,
+                referenceNo: doc['fs_no']?.toString() ?? '',
+                partyName: doc['party_name']?.toString() ?? '',
+                partyTin: doc['party_tin']?.toString() ?? '',
+                description: 'Balance Settlement for ${doc['fs_no']}',
+                hasVat: false,
+                baseAmount: amt,
+                vatAmount: 0,
+                whtAmount: 0,
+                netAmount: amt,
+                paidAmount: amt,
+                balanceDue: newDue,
+                paymentMethod: 'Cash / Bank',
+              );
+
+              if (isSale) {
+                await _dbHelper.postJournalLine(
+                  date: dateCtrl.text.trim(),
+                  referenceNo: newRef,
+                  fsNo: doc['fs_no']?.toString() ?? '',
+                  accountId: '1000',
+                  accountName: 'Cash on Hand',
+                  description: 'A/R Collection - ${doc['fs_no']}',
+                  debit: amt,
+                  credit: 0,
+                  sourceType: 'Receipt',
+                );
+                await _dbHelper.postJournalLine(
+                  date: dateCtrl.text.trim(),
+                  referenceNo: newRef,
+                  fsNo: doc['fs_no']?.toString() ?? '',
+                  accountId: '1100',
+                  accountName: 'Accounts Receivable',
+                  description: 'A/R Cleared - ${doc['fs_no']}',
+                  debit: 0,
+                  credit: amt,
+                  sourceType: 'Receipt',
+                );
+              } else {
+                await _dbHelper.postJournalLine(
+                  date: dateCtrl.text.trim(),
+                  referenceNo: newRef,
+                  fsNo: doc['fs_no']?.toString() ?? '',
+                  accountId: '2000',
+                  accountName: 'Accounts Payable',
+                  description: 'A/P Paid - ${doc['fs_no']}',
+                  debit: amt,
+                  credit: 0,
+                  sourceType: 'Payment',
+                );
+                await _dbHelper.postJournalLine(
+                  date: dateCtrl.text.trim(),
+                  referenceNo: newRef,
+                  fsNo: doc['fs_no']?.toString() ?? '',
+                  accountId: '1000',
+                  accountName: 'Cash on Hand',
+                  description: 'Cash Paid for A/P - ${doc['fs_no']}',
+                  debit: 0,
+                  credit: amt,
+                  sourceType: 'Payment',
+                );
+              }
+
+              await _loadData();
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Post Settlement'),
+          ),
+        ],
+      ),
+    );
+    }
+    void _showManualJournalDialog() {
+    final dateCtrl = TextEditingController(
+        text: DateTime.now().toIso8601String().split('T').first);
+    final refCtrl = TextEditingController(
+        text: 'JV-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}');
+    final descCtrl = TextEditingController();
+    final amtCtrl = TextEditingController();
+
+    String debitAcc =
+        _accounts.isNotEmpty ? _accounts.first['account_id'].toString() : '1000';
+    String creditAcc =
+        _accounts.length > 1 ? _accounts[1]['account_id'].toString() : '3000';
 
     showDialog(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(existing == null ? 'New Journal Entry' : 'Edit Journal Entry'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('New General Journal Entry'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -71,492 +304,355 @@ class _AccountingTasksScreenState extends State<AccountingTasksScreen>
                 TextField(
                   controller: dateCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Date (YYYY-MM-DD)',
-                    border: OutlineInputBorder(),
-                  ),
+                      labelText: 'Date (YYYY-MM-DD)',
+                      border: OutlineInputBorder()),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 TextField(
                   controller: refCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Reference / Voucher No.',
-                    border: OutlineInputBorder(),
-                  ),
+                      labelText: 'Journal / FS No.',
+                      border: OutlineInputBorder()),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
-                  value: selectedAccId,
-                  isExpanded: true,
+                  value: debitAcc,
                   decoration: const InputDecoration(
-                    labelText: 'Select Account (Chart of Accounts) *',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: _accounts.map((acc) {
-                    return DropdownMenuItem<String>(
-                      value: acc['account_id'].toString(),
-                      child: Text('${acc['account_id']} - ${acc['description']}'),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) setDialogState(() => selectedAccId = val);
-                  },
+                      labelText: 'Debit Account', border: OutlineInputBorder()),
+                  items: _accounts
+                      .map((a) => DropdownMenuItem(
+                            value: a['account_id'].toString(),
+                            child:
+                                Text('${a['account_id']} - ${a['account_name']}'),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setS(() => debitAcc = v!),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: creditAcc,
+                  decoration: const InputDecoration(
+                      labelText: 'Credit Account',
+                      border: OutlineInputBorder()),
+                  items: _accounts
+                      .map((a) => DropdownMenuItem(
+                            value: a['account_id'].toString(),
+                            child:
+                                Text('${a['account_id']} - ${a['account_name']}'),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setS(() => creditAcc = v!),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: amtCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                      labelText: 'Amount (ETB)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: descCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Memo / Description *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: debitCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Debit (ETB)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: creditCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Credit (ETB)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
+                      labelText: 'Narration / Description',
+                      border: OutlineInputBorder()),
                 ),
               ],
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel')),
             ElevatedButton(
               onPressed: () async {
-                final matchedAcc = _accounts.firstWhere(
-                  (a) => a['account_id'].toString() == selectedAccId,
+                final amt = double.tryParse(amtCtrl.text) ?? 0.0;
+                if (amt <= 0) return;
+
+                final dObj = _accounts
+                    .firstWhere((a) => a['account_id'].toString() == debitAcc);
+                final cObj = _accounts
+                    .firstWhere((a) => a['account_id'].toString() == creditAcc);
+                final dateStr = dateCtrl.text.trim();
+                final refStr = refCtrl.text.trim();
+                final descStr = descCtrl.text.trim().isEmpty
+                    ? 'Manual Journal Entry'
+                    : descCtrl.text.trim();
+
+                await _dbHelper.postJournalLine(
+                  date: dateStr,
+                  referenceNo: refStr,
+                  fsNo: refStr,
+                  accountId: debitAcc,
+                  accountName: dObj['account_name'].toString(),
+                  description: descStr,
+                  debit: amt,
+                  credit: 0,
+                  sourceType: 'Journal',
                 );
-                final db = await _dbHelper.database;
-                final data = {
-                  'date': dateCtrl.text.trim(),
-                  'reference': refCtrl.text.trim(),
-                  'account_id': selectedAccId,
-                  'account_name': matchedAcc['description'].toString(),
-                  'description': descCtrl.text.trim(),
-                  'debit': double.tryParse(debitCtrl.text) ?? 0.0,
-                  'credit': double.tryParse(creditCtrl.text) ?? 0.0,
-                };
+                await _dbHelper.postJournalLine(
+                  date: dateStr,
+                  referenceNo: refStr,
+                  fsNo: refStr,
+                  accountId: creditAcc,
+                  accountName: cObj['account_name'].toString(),
+                  description: descStr,
+                  debit: 0,
+                  credit: amt,
+                  sourceType: 'Journal',
+                );
+                await _dbHelper.saveSourceDocument(
+                  docDate: dateStr,
+                  docType: 'General Journal Voucher',
+                  fsNo: refStr,
+                  referenceNo: refStr,
+                  partyName: 'Internal Journal',
+                  partyTin: '',
+                  description: descStr,
+                  hasVat: false,
+                  baseAmount: amt,
+                  vatAmount: 0,
+                  whtAmount: 0,
+                  netAmount: amt,
+                  paidAmount: amt,
+                  balanceDue: 0,
+                  paymentMethod: 'Journal',
+                );
 
-                if (existing == null) {
-                  await db.insert('journal_entries', data);
-                } else {
-                  await db.update('journal_entries', data, where: 'id = ?', whereArgs: [existing['id']]);
-                }
-
-                if (context.mounted) Navigator.pop(context);
-                _loadData();
+                await _loadData();
+                if (ctx.mounted) Navigator.pop(ctx);
               },
-              child: const Text('Save Entry'),
+              child: const Text('Post Journal'),
             ),
           ],
         ),
       ),
     );
-  }
-  void _showDepreciationDialog([Map<String, dynamic>? existingAsset]) {
-    if (_accounts.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please register accounts in Chart of Accounts first!')),
-      );
-      return;
     }
-
-    String selectedAssetAccId = existingAsset?['asset_account_id']?.toString() ??
-        _accounts.first['account_id'].toString();
-    if (!_accounts.any((a) => a['account_id'].toString() == selectedAssetAccId)) {
-      selectedAssetAccId = _accounts.first['account_id'].toString();
-    }
-
-    String depExpenseAccId = _accounts.first['account_id'].toString();
-    String accumDepAccId = _accounts.first['account_id'].toString();
-
-    final costCtrl = TextEditingController(
-      text: (existingAsset?['cost'] ?? 0).toString(),
-    );
-    final rateCtrl = TextEditingController(
-      text: (existingAsset?['depreciation_rate'] ?? 20).toString(),
-    );
-    final periodMonthsCtrl = TextEditingController(text: '12');
-    final dateCtrl = TextEditingController(
-      text: DateTime.now().toIso8601String().split('T').first,
-    );
-
-    double calculatedDep = 0.0;
-    void calcDep() {
-      final cost = double.tryParse(costCtrl.text) ?? 0.0;
-      final rate = double.tryParse(rateCtrl.text) ?? 0.0;
-      final months = double.tryParse(periodMonthsCtrl.text) ?? 12.0;
-      calculatedDep = (cost * (rate / 100.0)) * (months / 12.0);
-    }
-
-    calcDep();
-
-    showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Calculate & Post Depreciation (COA Linked)'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  value: selectedAssetAccId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Select Fixed Asset (from Chart of Accounts) *',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: _accounts.map((acc) {
-                    return DropdownMenuItem<String>(
-                      value: acc['account_id'].toString(),
-                      child: Text('${acc['account_id']} - ${acc['description']}'),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) {
-                      setDialogState(() {
-                        selectedAssetAccId = val;
-                        final linked = _fixedAssets.where((fa) => fa['asset_account_id'] == val).toList();
-                        if (linked.isNotEmpty) {
-                          costCtrl.text = linked.first['cost'].toString();
-                          rateCtrl.text = linked.first['depreciation_rate'].toString();
-                          calcDep();
-                        }
-                      });
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: costCtrl,
-                        keyboardType: TextInputType.number,
-                        onChanged: (_) => setDialogState(() => calcDep()),
-                        decoration: const InputDecoration(
-                          labelText: 'Asset Cost (ETB)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: rateCtrl,
-                        keyboardType: TextInputType.number,
-                        onChanged: (_) => setDialogState(() => calcDep()),
-                        decoration: const InputDecoration(
-                          labelText: 'Tax Rate (%)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: periodMonthsCtrl,
-                        keyboardType: TextInputType.number,
-                        onChanged: (_) => setDialogState(() => calcDep()),
-                        decoration: const InputDecoration(
-                          labelText: 'Months (1 or 12)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: dateCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Posting Date',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: depExpenseAccId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Debit: Depreciation Expense Account',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: _accounts.map((acc) {
-                    return DropdownMenuItem<String>(
-                      value: acc['account_id'].toString(),
-                      child: Text('${acc['account_id']} - ${acc['description']}'),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) setDialogState(() => depExpenseAccId = val);
-                  },
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: accumDepAccId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Credit: Accumulated Depreciation Account',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: _accounts.map((acc) {
-                    return DropdownMenuItem<String>(
-                      value: acc['account_id'].toString(),
-                      child: Text('${acc['account_id']} - ${acc['description']}'),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) setDialogState(() => accumDepAccId = val);
-                  },
-                ),
-
-                                const SizedBox(height: 14),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.teal.shade50,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.teal),
-                  ),
-                  child: Text(
-                    'Calculated Depreciation: ${calculatedDep.toStringAsFixed(2)} ETB',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                if (calculatedDep <= 0) return;
-                final db = await _dbHelper.database;
-                final assetAcc = _accounts.firstWhere((a) => a['account_id'].toString() == selectedAssetAccId);
-                final expAcc = _accounts.firstWhere((a) => a['account_id'].toString() == depExpenseAccId);
-                final accumAcc = _accounts.firstWhere((a) => a['account_id'].toString() == accumDepAccId);
-
-                final ref = 'DEP-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-                final memo = 'Depreciation for [${assetAcc['account_id']}] ${assetAcc['description']}';
-
-                await db.insert('journal_entries', {
-                  'date': dateCtrl.text.trim(),
-                  'reference': ref,
-                  'account_id': depExpenseAccId,
-                  'account_name': expAcc['description'].toString(),
-                  'description': memo,
-                  'debit': calculatedDep,
-                  'credit': 0.0,
-                });
-
-                await db.insert('journal_entries', {
-                  'date': dateCtrl.text.trim(),
-                  'reference': ref,
-                  'account_id': accumDepAccId,
-                  'account_name': accumAcc['description'].toString(),
-                  'description': memo,
-                  'debit': 0.0,
-                  'credit': calculatedDep,
-                });
-
-                if (existingAsset != null) {
-                  final prevAccum = (existingAsset['accumulated_depreciation'] as num?)?.toDouble() ?? 0.0;
-                  await db.update(
-                    'fixed_assets',
-                    {'accumulated_depreciation': prevAccum + calculatedDep},
-                    where: 'id = ?',
-                    whereArgs: [existingAsset['id']],
-                  );
-                }
-
-                if (context.mounted) Navigator.pop(context);
-                _loadData();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Depreciation Posted to Journal & Asset Register!'),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                }
-              },
-              child: const Text('Post Depreciation'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-    Future<void> _deleteItem(String table, int id) async {
-    final db = await _dbHelper.database;
-    await db.delete(table, where: 'id = ?', whereArgs: [id]);
-    _loadData();
-  }
-
-  @override
+    @override
   Widget build(BuildContext context) {
+    final query = _searchCtrl.text.trim().toLowerCase();
+    final filteredDocs = _docs.where((d) {
+      final matchText = query.isEmpty ||
+          (d['fs_no']?.toString().toLowerCase().contains(query) ?? false) ||
+          (d['party_name']?.toString().toLowerCase().contains(query) ?? false) ||
+          (d['doc_type']?.toString().toLowerCase().contains(query) ?? false);
+      final matchDate = _selectedDateFilter.isEmpty ||
+          (d['doc_date']?.toString().startsWith(_selectedDateFilter) ?? false);
+      return matchText && matchDate;
+    }).toList();
+
+    final Map<String, List<Map<String, dynamic>>> groupedByDate = {};
+    for (var d in filteredDocs) {
+      final dt = d['doc_date']?.toString() ?? 'Unknown Date';
+      groupedByDate.putIfAbsent(dt, () => []).add(d);
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Accounting Tasks & Depreciation'),
+        title: const Text('Sources of Documents & Journal'),
         bottom: TabBar(
           controller: _tabController,
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white70,
           tabs: const [
-            Tab(icon: Icon(Icons.book), text: 'General Journal'),
-            Tab(icon: Icon(Icons.trending_down), text: 'Fixed Asset Depreciation'),
+            Tab(text: 'Sources of Documents (10-Yr)'),
+            Tab(text: 'Journal Entry Structure'),
+            Tab(text: 'Bank Rec & Closing'),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildJournalTab(),
-          _buildDepreciationTab(),
+          Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Search by FS No. / Party / Type',
+                          prefixIcon: Icon(Icons.search),
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      icon: const Icon(Icons.calendar_month),
+                      tooltip: 'Filter by Date',
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: DateTime.now(),
+                          firstDate: DateTime(2015),
+                          lastDate: DateTime(2040),
+                        );
+                        if (picked != null) {
+                          setState(() {
+                            _selectedDateFilter =
+                                picked.toIso8601String().split('T').first;
+                          });
+                        }
+                      },
+                    ),
+                    if (_selectedDateFilter.isNotEmpty)
+                      IconButton(
+                        icon: const Icon(Icons.clear, color: Colors.red),
+                        onPressed: () =>
+                            setState(() => _selectedDateFilter = ''),
+                      ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: groupedByDate.isEmpty
+                    ? const Center(
+                        child: Text('No source documents archived yet.'))
+                    : ListView(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        children: groupedByDate.entries.map((entry) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                    vertical: 6, horizontal: 10),
+                                margin: const EdgeInsets.only(top: 8, bottom: 4),
+                                color: Colors.indigo.shade100,
+                                child: Text(
+                                  'Date: ${entry.key} (${entry.value.length} Documents)',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              ...entry.value.map((doc) {
+                                final due = (doc['balance_due'] as num?)
+                                        ?.toDouble() ??
+                                    0.0;
+                                return Card(
+                                  child: ListTile(
+                                    title: Text(
+                                      '${doc['doc_type']} • FS: ${doc['fs_no']}',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13),
+                                    ),
+                                    subtitle: Text(
+                                      '${doc['party_name']} | Net: ETB ${(doc['net_amount'] as num).toStringAsFixed(2)}'
+                                      '${due > 0 ? ' | Balance Due: ${due.toStringAsFixed(2)}' : ''}',
+                                    ),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (due > 0)
+                                          TextButton(
+                                            onPressed: () =>
+                                                _settleRemainingBalance(doc),
+                                            child: const Text('Settle'),
+                                          ),
+                                        IconButton(
+                                          icon: const Icon(Icons.print,
+                                              color: Color(0xFF006B3F)),
+                                          tooltip: 'Print Voucher',
+                                          onPressed: () =>
+                                              _printSourceDocument(doc),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ],
+                          );
+                        }).toList(),
+                      ),
+              ),
+            ],
+          ),
+          Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(10),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: _showManualJournalDialog,
+                    icon: const Icon(Icons.add),
+                    label: const Text('New General Journal Entry'),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  itemCount: _journals.length,
+                  itemBuilder: (ctx, i) {
+                    final j = _journals[i];
+                    final dr = (j['debit'] as num).toDouble();
+                    final cr = (j['credit'] as num).toDouble();
+                    return Card(
+                      child: ListTile(
+                        dense: true,
+                        title: Text(
+                          '${j['date']} | FS: ${j['fs_no']} | ${j['account_id']} - ${j['account_name']}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(j['description']?.toString() ?? ''),
+                        trailing: Text(
+                          dr > 0
+                              ? 'Dr: ${dr.toStringAsFixed(2)}'
+                              : 'Cr: ${cr.toStringAsFixed(2)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: dr > 0 ? Colors.blue.shade800 : Colors.brown,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.account_balance,
+                        color: Color(0xFF006B3F)),
+                    title: const Text('Period-End / Year-End Closing',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: const Text(
+                        'Transfer Net Profit/Loss to Retained Earnings (3100)'),
+                    trailing: ElevatedButton(
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Retained Earnings automatically updated in Financial Statements!',
+                            ),
+                          ),
+                        );
+                      },
+                      child: const Text('Verify'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
-
-  Widget _buildJournalTab() {
-    return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showJournalDialog(),
-        icon: const Icon(Icons.add),
-        label: const Text('New Journal Entry'),
-      ),
-      body: _journalEntries.isEmpty
-          ? const Center(child: Text('No journal entries recorded yet.'))
-          : ListView.builder(
-              padding: const EdgeInsets.all(12),
-              itemCount: _journalEntries.length,
-              itemBuilder: (context, index) {
-                final j = _journalEntries[index];
-                return Card(
-                  child: ListTile(
-                    title: Text(
-                      '[${j['account_id']}] ${j['account_name']} (${j['reference']})',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    subtitle: Text(
-                      'Date: ${j['date']} | ${j['description']}\n'
-                      'Debit: ${j['debit']} ETB  |  Credit: ${j['credit']} ETB',
-                    ),
-                    isThreeLine: true,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.edit, color: Colors.blue),
-                          onPressed: () => _showJournalDialog(j),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () => _deleteItem('journal_entries', j['id']),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-    );
-  }
-
-  Widget _buildDepreciationTab() {
-    return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showDepreciationDialog(),
-        icon: const Icon(Icons.calculate),
-        label: const Text('Run Asset Depreciation'),
-      ),
-      body: _fixedAssets.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text('No fixed assets listed yet. Tap below to run depreciation from Chart of Accounts.'),
-                  const SizedBox(height: 12),
-                  ElevatedButton.icon(
-                    onPressed: () => _showDepreciationDialog(),
-                    icon: const Icon(Icons.calculate),
-                    label: const Text('Calculate Depreciation from COA'),
-                  ),
-                ],
-              ),
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.all(12),
-              itemCount: _fixedAssets.length,
-              itemBuilder: (context, index) {
-                final asset = _fixedAssets[index];
-                final cost = (asset['cost'] as num?)?.toDouble() ?? 0.0;
-                final accum = (asset['accumulated_depreciation'] as num?)?.toDouble() ?? 0.0;
-                final nbv = cost - accum;
-
-                return Card(
-                  child: ListTile(
-                    title: Text(
-                      '[${asset['asset_account_id']}] ${asset['asset_name']}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    subtitle: Text(
-                      'Cost: ${cost.toStringAsFixed(2)} | Rate: ${asset['depreciation_rate']}%\n'
-                      'Accum. Dep: ${accum.toStringAsFixed(2)} | Net Book Value: ${nbv.toStringAsFixed(2)} ETB',
-                    ),
-                    isThreeLine: true,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Post Depreciation',
-                          icon: const Icon(Icons.calculate, color: Colors.teal),
-                          onPressed: () => _showDepreciationDialog(asset),
-                        ),
-                        IconButton(
-                          tooltip: 'Delete Asset',
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () => _deleteItem('fixed_assets', asset['id']),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-    );
-  }
 }
-
-
-  
