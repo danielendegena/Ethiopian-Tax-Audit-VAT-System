@@ -1,12 +1,8 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 import 'database_helper.dart';
 
 class AccountingTasksScreen extends StatefulWidget {
-  const AccountingTasksScreen({Key? key}) : super(key: key);
+  const AccountingTasksScreen({super.key});
 
   @override
   State<AccountingTasksScreen> createState() => _AccountingTasksScreenState();
@@ -15,792 +11,546 @@ class AccountingTasksScreen extends StatefulWidget {
 class _AccountingTasksScreenState extends State<AccountingTasksScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  final DatabaseHelper _dbHelper = DatabaseHelper.instance;
+
+  List<Map<String, dynamic>> _accounts = [];
+  List<Map<String, dynamic>> _fixedAssets = [];
+  List<Map<String, dynamic>> _journalEntries = [];
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
+    _loadData();
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
+  Future<void> _loadData() async {
+    final db = await _dbHelper.database;
+    final accs = await db.query('chart_of_accounts', orderBy: 'account_id ASC');
+    final assets = await db.query('fixed_assets', orderBy: 'id DESC');
+    final journals = await db.query('journal_entries', orderBy: 'date DESC, id DESC');
+
+    setState(() {
+      _accounts = accs;
+      _fixedAssets = assets;
+      _journalEntries = journals;
+    });
+  }
+    void _showJournalDialog([Map<String, dynamic>? existing]) {
+    if (_accounts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please add accounts in Maintain -> Chart of Accounts first!')),
+      );
+      return;
+    }
+
+    String selectedAccId = existing?['account_id']?.toString() ??
+        _accounts.first['account_id'].toString();
+    if (!_accounts.any((a) => a['account_id'].toString() == selectedAccId)) {
+      selectedAccId = _accounts.first['account_id'].toString();
+    }
+
+    final dateCtrl = TextEditingController(
+      text: existing?['date'] ?? DateTime.now().toIso8601String().split('T').first,
+    );
+    final refCtrl = TextEditingController(text: existing?['reference'] ?? 'JV-001');
+    final descCtrl = TextEditingController(text: existing?['description'] ?? '');
+    final debitCtrl = TextEditingController(text: (existing?['debit'] ?? 0).toString());
+    final creditCtrl = TextEditingController(text: (existing?['credit'] ?? 0).toString());
+
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(existing == null ? 'New Journal Entry' : 'Edit Journal Entry'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: dateCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Date (YYYY-MM-DD)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: refCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Reference / Voucher No.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: selectedAccId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Select Account (Chart of Accounts) *',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: _accounts.map((acc) {
+                    return DropdownMenuItem<String>(
+                      value: acc['account_id'].toString(),
+                      child: Text('${acc['account_id']} - ${acc['description']}'),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val != null) setDialogState(() => selectedAccId = val);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: descCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Memo / Description *',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: debitCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Debit (ETB)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: creditCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Credit (ETB)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                final matchedAcc = _accounts.firstWhere(
+                  (a) => a['account_id'].toString() == selectedAccId,
+                );
+                final db = await _dbHelper.database;
+                final data = {
+                  'date': dateCtrl.text.trim(),
+                  'reference': refCtrl.text.trim(),
+                  'account_id': selectedAccId,
+                  'account_name': matchedAcc['description'].toString(),
+                  'description': descCtrl.text.trim(),
+                  'debit': double.tryParse(debitCtrl.text) ?? 0.0,
+                  'credit': double.tryParse(creditCtrl.text) ?? 0.0,
+                };
+
+                if (existing == null) {
+                  await db.insert('journal_entries', data);
+                } else {
+                  await db.update('journal_entries', data, where: 'id = ?', whereArgs: [existing['id']]);
+                }
+
+                if (context.mounted) Navigator.pop(context);
+                _loadData();
+              },
+              child: const Text('Save Entry'),
+            ),
+          ],
+        ),
+      ),
+    );
+    }
+    void _showDepreciationDialog([Map<String, dynamic>? existingAsset]) {
+    if (_accounts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please register accounts in Chart of Accounts first!')),
+      );
+      return;
+    }
+
+    String selectedAssetAccId = existingAsset?['asset_account_id']?.toString() ??
+        _accounts.first['account_id'].toString();
+    if (!_accounts.any((a) => a['account_id'].toString() == selectedAssetAccId)) {
+      selectedAssetAccId = _accounts.first['account_id'].toString();
+    }
+
+    String depExpenseAccId = _accounts.first['account_id'].toString();
+    String accumDepAccId = _accounts.first['account_id'].toString();
+
+    final costCtrl = TextEditingController(
+      text: (existingAsset?['cost'] ?? 0).toString(),
+    );
+    final rateCtrl = TextEditingController(
+      text: (existingAsset?['depreciation_rate'] ?? 20).toString(),
+    );
+    final periodMonthsCtrl = TextEditingController(text: '12');
+    final dateCtrl = TextEditingController(
+      text: DateTime.now().toIso8601String().split('T').first,
+    );
+
+    double calculatedDep = 0.0;
+    void calcDep() {
+      final cost = double.tryParse(costCtrl.text) ?? 0.0;
+      final rate = double.tryParse(rateCtrl.text) ?? 0.0;
+      final months = double.tryParse(periodMonthsCtrl.text) ?? 12.0;
+      calculatedDep = (cost * (rate / 100.0)) * (months / 12.0);
+    }
+
+    calcDep();
+
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Calculate & Post Depreciation (COA Linked)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: selectedAssetAccId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Select Fixed Asset (from Chart of Accounts) *',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: _accounts.map((acc) {
+                    return DropdownMenuItem<String>(
+                      value: acc['account_id'].toString(),
+                      child: Text('${acc['account_id']} - ${acc['description']}'),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setDialogState(() {
+                        selectedAssetAccId = val;
+                        final linked = _fixedAssets.where((fa) => fa['asset_account_id'] == val).toList();
+                        if (linked.isNotEmpty) {
+                          costCtrl.text = linked.first['cost'].toString();
+                          rateCtrl.text = linked.first['depreciation_rate'].toString();
+                          calcDep();
+                        }
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: costCtrl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setDialogState(() => calcDep()),
+                        decoration: const InputDecoration(
+                          labelText: 'Asset Cost (ETB)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: rateCtrl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setDialogState(() => calcDep()),
+                        decoration: const InputDecoration(
+                          labelText: 'Tax Rate (%)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: periodMonthsCtrl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setDialogState(() => calcDep()),
+                        decoration: const InputDecoration(
+                          labelText: 'Months (1 or 12)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: dateCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Posting Date',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: depExpenseAccId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Debit: Depreciation Expense Account',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: _accounts.map((acc) {
+                    return DropdownMenuItem<String>(
+                      value: acc['account_id'].toString(),
+                      child: Text('${acc['account_id']} - ${acc['description']}'),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val != null) setDialogState(() => depExpenseAccId = val);
+                  },
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: accumDepAccId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Credit: Accumulated Depreciation Account',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: _accounts.map((acc) {
+                    return DropdownMenuItem<String>(
+                      value: acc['account_id'].toString(),
+                      child: Text('${acc['account_id']} - ${acc['description']}'),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val != null) setDialogState(() => accumDepAccId = val);
+                  },
+                ),
+                                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.teal.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.teal),
+                  ),
+                  child: Text(
+                    'Calculated Depreciation: ${calculatedDep.toStringAsFixed(2)} ETB',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (calculatedDep <= 0) return;
+                final db = await _dbHelper.database;
+                final assetAcc = _accounts.firstWhere((a) => a['account_id'].toString() == selectedAssetAccId);
+                final expAcc = _accounts.firstWhere((a) => a['account_id'].toString() == depExpenseAccId);
+                final accumAcc = _accounts.firstWhere((a) => a['account_id'].toString() == accumDepAccId);
+
+                final ref = 'DEP-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+                final memo = 'Depreciation for [${assetAcc['account_id']}] ${assetAcc['description']}';
+
+                await db.insert('journal_entries', {
+                  'date': dateCtrl.text.trim(),
+                  'reference': ref,
+                  'account_id': depExpenseAccId,
+                  'account_name': expAcc['description'].toString(),
+                  'description': memo,
+                  'debit': calculatedDep,
+                  'credit': 0.0,
+                });
+
+                await db.insert('journal_entries', {
+                  'date': dateCtrl.text.trim(),
+                  'reference': ref,
+                  'account_id': accumDepAccId,
+                  'account_name': accumAcc['description'].toString(),
+                  'description': memo,
+                  'debit': 0.0,
+                  'credit': calculatedDep,
+                });
+
+                if (existingAsset != null) {
+                  final prevAccum = (existingAsset['accumulated_depreciation'] as num?)?.toDouble() ?? 0.0;
+                  await db.update(
+                    'fixed_assets',
+                    {'accumulated_depreciation': prevAccum + calculatedDep},
+                    where: 'id = ?',
+                    whereArgs: [existingAsset['id']],
+                  );
+                }
+
+                if (context.mounted) Navigator.pop(context);
+                _loadData();
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Depreciation Posted to Journal & Asset Register!'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
+              },
+              child: const Text('Post Depreciation'),
+            ),
+          ],
+        ),
+      ),
+    );
+    }
+    Future<void> _deleteItem(String table, int id) async {
+    final db = await _dbHelper.database;
+    await db.delete(table, where: 'id = ?', whereArgs: [id]);
+    _loadData();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('የሂሳብ ስራዎች (Accounting Tasks)'),
-        backgroundColor: Colors.brown[700],
-        foregroundColor: Colors.white,
+        title: const Text('Accounting Tasks & Depreciation'),
         bottom: TabBar(
           controller: _tabController,
-          isScrollable: true,
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white70,
-          indicatorColor: Colors.amber,
           tabs: const [
-            Tab(icon: Icon(Icons.account_balance), text: 'ባንክ ማስታረቂያ (Bank Rec)'),
-            Tab(icon: Icon(Icons.edit_note), text: 'ማስተካከያ መዝገብ (Journal)'),
-            Tab(icon: Icon(Icons.trending_down), text: 'እርጅና ቅናሽ (Depreciation)'),
-            Tab(icon: Icon(Icons.backup), text: 'Backup, Restore & Closing'),
+            Tab(icon: Icon(Icons.book), text: 'General Journal'),
+            Tab(icon: Icon(Icons.trending_down), text: 'Fixed Asset Depreciation'),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
-        children: const [
-          BankReconciliationTab(),
-          AdjustingJournalTab(),
-          DepreciationTab(),
-          YearEndClosingTab(),
+        children: [
+          _buildJournalTab(),
+          _buildDepreciationTab(),
         ],
       ),
     );
   }
-}
 
-class AdjustingJournalTab extends StatefulWidget {
-  const AdjustingJournalTab({Key? key}) : super(key: key);
-
-  @override
-  State<AdjustingJournalTab> createState() => _AdjustingJournalTabState();
-}
-
-class _AdjustingJournalTabState extends State<AdjustingJournalTab> {
-  final _descCtrl = TextEditingController();
-  final _debitAccCtrl = TextEditingController();
-  final _creditAccCtrl = TextEditingController();
-  final _amountCtrl = TextEditingController();
-  final String _date = DateTime.now().toIso8601String().split('T')[0];
-
-  Future<void> _postJournal() async {
-    final amount = double.tryParse(_amountCtrl.text.trim()) ?? 0;
-    if (_descCtrl.text.isEmpty ||
-        _debitAccCtrl.text.isEmpty ||
-        _creditAccCtrl.text.isEmpty ||
-        amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('እባክዎ ሁሉንም መረጃዎች በትክክል ያስገቡ!'),
-            backgroundColor: Colors.red),
-      );
-      return;
-    }
-
-    final db = await DatabaseHelper.instance.database;
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS journal_entries (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT,
-        reference TEXT,
-        description TEXT,
-        debit_account TEXT,
-        credit_account TEXT,
-        amount REAL
-      )
-    ''');
-
-    await db.insert('journal_entries', {
-      'date': _date,
-      'reference':
-          'ADJ-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-      'description': _descCtrl.text.trim(),
-      'debit_account': _debitAccCtrl.text.trim(),
-      'credit_account': _creditAccCtrl.text.trim(),
-      'amount': amount,
-    });
-
-    _descCtrl.clear();
-    _debitAccCtrl.clear();
-    _creditAccCtrl.clear();
-    _amountCtrl.clear();
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('የማስተካከያ መዝገቡ (Journal Entry) በተሳካ ሁኔታ ተመዝግቧል!'),
-            backgroundColor: Colors.green),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('አጠቃላይ የማስተካከያ መዝገብ (General & Adjusting Journal)',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _descCtrl,
-            decoration: const InputDecoration(
-                labelText: 'ዝርዝር መግለጫ (Description)',
-                border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _debitAccCtrl,
-            decoration: const InputDecoration(
-                labelText: 'ዴቢት የሚሆን የሂሳብ መደብ (Debit Account)',
-                hintText: 'ለምሳሌ: Rent Expense / Cash at Bank',
-                border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _creditAccCtrl,
-            decoration: const InputDecoration(
-                labelText: 'ክሬዲት የሚሆን የሂሳብ መደብ (Credit Account)',
-                hintText: 'ለምሳሌ: Prepaid Rent / Sales Revenue',
-                border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _amountCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-                labelText: 'የገንዘብ መጠን (Amount in ETB)',
-                border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 20),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              onPressed: _postJournal,
-              icon: const Icon(Icons.check_circle),
-              label: const Text('መዝግብ (Post Journal Entry)'),
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.brown[700],
-                  foregroundColor: Colors.white),
-            ),
-          )
-        ],
+  Widget _buildJournalTab() {
+    return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _showJournalDialog(),
+        icon: const Icon(Icons.add),
+        label: const Text('New Journal Entry'),
       ),
-    );
-  }
-}
-class BankReconciliationTab extends StatefulWidget {
-  const BankReconciliationTab({Key? key}) : super(key: key);
-
-  @override
-  State<BankReconciliationTab> createState() => _BankReconciliationTabState();
-}
-
-class _BankReconciliationTabState extends State<BankReconciliationTab> {
-  final _bankNameCtrl =
-      TextEditingController(text: 'Commercial Bank of Ethiopia (CBE)');
-  final _bankStmtBalCtrl = TextEditingController(text: '0');
-  final _bookBalCtrl = TextEditingController(text: '0');
-
-  final _depositInTransitCtrl = TextEditingController(text: '0');
-  final _bankErrorAddCtrl = TextEditingController(text: '0');
-  final _outstandingChecksCtrl = TextEditingController(text: '0');
-  final _bankErrorSubCtrl = TextEditingController(text: '0');
-
-  final _directCollectionsCtrl = TextEditingController(text: '0');
-  final _bankInterestCtrl = TextEditingController(text: '0');
-  final _bookErrorAddCtrl = TextEditingController(text: '0');
-  final _bankServiceChargeCtrl = TextEditingController(text: '0');
-  final _nsfBouncedChecksCtrl = TextEditingController(text: '0');
-  final _bookErrorSubCtrl = TextEditingController(text: '0');
-
-  double _val(TextEditingController c) => double.tryParse(c.text.trim()) ?? 0.0;
-
-  double get _adjustedBankBalance {
-    return _val(_bankStmtBalCtrl) +
-        _val(_depositInTransitCtrl) +
-        _val(_bankErrorAddCtrl) -
-        _val(_outstandingChecksCtrl) -
-        _val(_bankErrorSubCtrl);
-  }
-
-  double get _adjustedBookBalance {
-    return _val(_bookBalCtrl) +
-        _val(_directCollectionsCtrl) +
-        _val(_bankInterestCtrl) +
-        _val(_bookErrorAddCtrl) -
-        _val(_bankServiceChargeCtrl) -
-        _val(_nsfBouncedChecksCtrl) -
-        _val(_bookErrorSubCtrl);
-  }
-
-  double get _difference => _adjustedBankBalance - _adjustedBookBalance;
-
-  Future<void> _saveReconciliation() async {
-    if (_difference.abs() > 0.01) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              'ልዩነቱ 0.00 መሆን አለበት! አሁን ያለው ልዩነት: ${_difference.toStringAsFixed(2)} ብር'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-
-    final db = await DatabaseHelper.instance.database;
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS bank_reconciliations (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT,
-        bank_name TEXT,
-        bank_statement_balance REAL,
-        book_balance REAL,
-        adjusted_balance REAL
-      )
-    ''');
-
-    await db.insert('bank_reconciliations', {
-      'date': DateTime.now().toIso8601String().split('T')[0],
-      'bank_name': _bankNameCtrl.text.trim(),
-      'bank_statement_balance': _val(_bankStmtBalCtrl),
-      'book_balance': _val(_bookBalCtrl),
-      'adjusted_balance': _adjustedBankBalance,
-    });
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('የባንክ ማስታረቂያው በትክክል ታርቋል (Reconciled) እና ተመዝግቧል!'),
-          backgroundColor: Colors.green,
-        ),
-      );
-    }
-  }
-
-  Widget _numField(String label, TextEditingController ctrl, {Color? color}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
-        controller: ctrl,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: TextStyle(color: color, fontSize: 13),
-          isDense: true,
-          border: const OutlineInputBorder(),
-        ),
-      ),
-    );
-  }
-    @override
-  Widget build(BuildContext context) {
-    final isBalanced = _difference.abs() <= 0.01;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: _bankNameCtrl,
-            decoration: const InputDecoration(
-              labelText: 'የባንክ ስም እና ሂሳብ ቁጥር (Bank Account)',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Card(
-            color: Colors.blue[50],
-            child: Padding(
+      body: _journalEntries.isEmpty
+          ? const Center(child: Text('No journal entries recorded yet.'))
+          : ListView.builder(
               padding: const EdgeInsets.all(12),
+              itemCount: _journalEntries.length,
+              itemBuilder: (context, index) {
+                final j = _journalEntries[index];
+                return Card(
+                  child: ListTile(
+                    title: Text(
+                      '[${j['account_id']}] ${j['account_name']} (${j['reference']})',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      'Date: ${j['date']} | ${j['description']}\n'
+                      'Debit: ${j['debit']} ETB  |  Credit: ${j['credit']} ETB',
+                    ),
+                    isThreeLine: true,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.edit, color: Colors.blue),
+                          onPressed: () => _showJournalDialog(j),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete, color: Colors.red),
+                          onPressed: () => _deleteItem('journal_entries', j['id']),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+
+  Widget _buildDepreciationTab() {
+    return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _showDepreciationDialog(),
+        icon: const Icon(Icons.calculate),
+        label: const Text('Run Asset Depreciation'),
+      ),
+      body: _fixedAssets.isEmpty
+          ? Center(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Text('1. የባንክ መግለጫ (Bank Statement Side)',
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  const SizedBox(height: 10),
-                  _numField('በባንክ መግለጫ ላይ ያለ ቀሪ ሂሳብ (Ending Bank Balance)',
-                      _bankStmtBalCtrl),
-                  const Text('(+) የሚደመሩ (Add to Bank):',
-                      style: TextStyle(
-                          color: Colors.green, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  _numField('(+) በመንገድ ላይ ያሉ ተቀማጮች (Deposits in Transit)',
-                      _depositInTransitCtrl,
-                      color: Colors.green[800]),
-                  _numField('(+) የባንክ ስህተት ተመላሽ (Bank Error Addition)',
-                      _bankErrorAddCtrl,
-                      color: Colors.green[800]),
-                  const Text('(-) የሚቀነሱ (Subtract from Bank):',
-                      style: TextStyle(
-                          color: Colors.red, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  _numField('(-) ያልተወራረዱ ወጪ ቼኮች (Outstanding Checks)',
-                      _outstandingChecksCtrl,
-                      color: Colors.red[800]),
-                  _numField('(-) የባንክ ስህተት ተቀናሽ (Bank Error Deduction)',
-                      _bankErrorSubCtrl,
-                      color: Colors.red[800]),
-                  const Divider(),
-                  Text(
-                    'የተስተካከለ የባንክ ቀሪ ሂሳብ (Adjusted Bank Balance): ${_adjustedBankBalance.toStringAsFixed(2)} ብር',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, color: Colors.blue),
+                  const Text('No fixed assets listed yet. Tap below to run depreciation from Chart of Accounts.'),
+                  const SizedBox(height: 12),
+                  ElevatedButton.icon(
+                    onPressed: () => _showDepreciationDialog(),
+                    icon: const Icon(Icons.calculate),
+                    label: const Text('Calculate Depreciation from COA'),
                   ),
                 ],
               ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            color: Colors.amber[50],
-            child: Padding(
+            )
+          : ListView.builder(
               padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('2. የድርጅቱ የሂሳብ መዝገብ (Book / Cash Ledger Side)',
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  const SizedBox(height: 10),
-                  _numField('በድርጅቱ መዝገብ ላይ ያለ ቀሪ ሂሳብ (Unadjusted Book Balance)',
-                      _bookBalCtrl),
-                  const Text('(+) የሚደመሩ (Add to Book):',
-                      style: TextStyle(
-                          color: Colors.green, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  _numField(
-                      '(+) በባንክ የተሰበሰበ ገቢ (Direct Bank Collections / Notes)',
-                      _directCollectionsCtrl,
-                      color: Colors.green[800]),
-                  _numField('(+) የባንክ ወለድ ገቢ (Bank Interest Earned)',
-                      _bankInterestCtrl,
-                      color: Colors.green[800]),
-                  _numField('(+) የመዝገብ ስህተት ጭማሪ (Book Error Addition)',
-                      _bookErrorAddCtrl,
-                      color: Colors.green[800]),
-                  const Text('(-) የሚቀነሱ (Subtract from Book):',
-                      style: TextStyle(
-                          color: Colors.red, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  _numField('(-) የባንክ አገልግሎት ክፍያ (Bank Service Charges & Fees)',
-                      _bankServiceChargeCtrl,
-                      color: Colors.red[800]),
-                  _numField('(-) የተመለሱ / ደረቅ ቼኮች (NSF / Bounced Checks)',
-                      _nsfBouncedChecksCtrl,
-                      color: Colors.red[800]),
-                  _numField('(-) የመዝገብ ስህተት ተቀናሽ (Book Error Deduction)',
-                      _bookErrorSubCtrl,
-                      color: Colors.red[800]),
-                  const Divider(),
-                  Text(
-                    'የተስተካከለ የመዝገብ ቀሪ ሂሳብ (Adjusted Book Balance): ${_adjustedBookBalance.toStringAsFixed(2)} ብር',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, color: Colors.brown),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: isBalanced ? Colors.green[100] : Colors.red[100],
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: isBalanced ? Colors.green : Colors.red),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('ልዩነት (Difference):',
-                    style:
-                        TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                Text(
-                  '${_difference.toStringAsFixed(2)} ብር',
-                  style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
-                      color: isBalanced ? Colors.green[900] : Colors.red[900]),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              onPressed: _saveReconciliation,
-              icon: const Icon(Icons.verified),
-              label: const Text('ማስታረቂያውን አጽድቅና አስቀምጥ (Complete Reconciliation)'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: isBalanced ? Colors.green[700] : Colors.grey,
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-class DepreciationTab extends StatefulWidget {
-  const DepreciationTab({Key? key}) : super(key: key);
+              itemCount: _fixedAssets.length,
+              itemBuilder: (context, index) {
+                final asset = _fixedAssets[index];
+                final cost = (asset['cost'] as num?)?.toDouble() ?? 0.0;
+                final accum = (asset['accumulated_depreciation'] as num?)?.toDouble() ?? 0.0;
+                final nbv = cost - accum;
 
-  @override
-  State<DepreciationTab> createState() => _DepreciationTabState();
-}
-
-class _DepreciationTabState extends State<DepreciationTab> {
-  final _assetNameCtrl = TextEditingController();
-  final _costCtrl = TextEditingController();
-  String _poolType = 'Computers & Software (25%)';
-  double _annualDep = 0.0;
-
-  double get _rate {
-    if (_poolType.contains('25%')) return 0.25;
-    if (_poolType.contains('20%')) return 0.20;
-    if (_poolType.contains('15%')) return 0.15;
-    return 0.05;
-  }
-
-  void _calculate() {
-    final cost = double.tryParse(_costCtrl.text.trim()) ?? 0.0;
-    setState(() {
-      _annualDep = cost * _rate;
-    });
-  }
-
-  Future<void> _recordDepreciation() async {
-    _calculate();
-    if (_assetNameCtrl.text.isEmpty || _annualDep <= 0) return;
-
-    final db = await DatabaseHelper.instance.database;
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS journal_entries (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT,
-        reference TEXT,
-        description TEXT,
-        debit_account TEXT,
-        credit_account TEXT,
-        amount REAL
-      )
-    ''');
-
-    await db.insert('journal_entries', {
-      'date': DateTime.now().toIso8601String().split('T')[0],
-      'reference':
-          'DEP-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-      'description':
-          'የእርጅና ቅናሽ (Depreciation): ${_assetNameCtrl.text.trim()} ($_poolType)',
-      'debit_account': 'Depreciation Expense',
-      'credit_account': 'Accumulated Depreciation',
-      'amount': _annualDep,
-    });
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              'ዓመታዊ እርጅና ቅናሽ (${_annualDep.toStringAsFixed(2)} ብር) ተመዝግቧል!'),
-          backgroundColor: Colors.green,
-        ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('የኢትዮጵያ የታክስ ህግ የቋሚ ንብረት እርጅና ቅናሽ (Tax Depreciation)',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _assetNameCtrl,
-            decoration: const InputDecoration(
-                labelText: 'የንብረቱ ስም (Fixed Asset Name)',
-                border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            value: _poolType,
-            decoration: const InputDecoration(
-                labelText: 'የንብረት ምድብ (Ethiopian Tax Pool Rate)',
-                border: OutlineInputBorder()),
-            items: const [
-              DropdownMenuItem(
-                  value: 'Computers & Software (25%)',
-                  child: Text('ኮምፒውተር እና ሶፍትዌር (25%)')),
-              DropdownMenuItem(
-                  value: 'Vehicles & Machinery (20%)',
-                  child: Text('ተሽከርካሪዎች እና ማሽነሪዎች (20%)')),
-              DropdownMenuItem(
-                  value: 'Office Furniture & Equipment (15%)',
-                  child: Text('የቢሮ እቃዎች / ፈርኒቸር (15%)')),
-              DropdownMenuItem(
-                  value: 'Buildings & Structures (5%)',
-                  child: Text('ህንጻዎች (5% Straight-Line)')),
-            ],
-            onChanged: (val) {
-              setState(() => _poolType = val!);
-              _calculate();
-            },
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _costCtrl,
-            keyboardType: TextInputType.number,
-            onChanged: (_) => _calculate(),
-            decoration: const InputDecoration(
-                labelText: 'የንብረቱ ዋጋ (Acquisition Cost / Book Value in ETB)',
-                border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 16),
-          Card(
-            color: Colors.teal[50],
-            child: ListTile(
-              title: const Text('ዓመታዊ የእርጅና ቅናሽ (Annual Depreciation):'),
-              subtitle: Text(
-                '${_annualDep.toStringAsFixed(2)} ብር  (ወርሃዊ: ${(_annualDep / 12).toStringAsFixed(2)} ብር)',
-                style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.teal),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              onPressed: _recordDepreciation,
-              icon: const Icon(Icons.save),
-              label: const Text('በመዝገብ ላይ አስቀምጥ (Post Depreciation)'),
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.teal[700],
-                  foregroundColor: Colors.white),
-            ),
-          )
-        ],
-      ),
-    );
-  }
-}
-class YearEndClosingTab extends StatefulWidget {
-  const YearEndClosingTab({Key? key}) : super(key: key);
-
-  @override
-  State<YearEndClosingTab> createState() => _YearEndClosingTabState();
-}
-
-class _YearEndClosingTabState extends State<YearEndClosingTab> {
-  bool _isBusy = false;
-
-  Future<void> _backupDatabase() async {
-    setState(() => _isBusy = true);
-    try {
-      final db = await DatabaseHelper.instance.database;
-      final dbPath = db.path;
-      final dbFile = File(dbPath);
-
-      if (!await dbFile.exists()) {
-        throw 'የዳታቤዝ ፋይሉ አልተገኘም!';
-      }
-
-      final dir = await getApplicationDocumentsDirectory();
-      final dateStr = DateTime.now().toIso8601String().split('T')[0];
-      final backupPath = '${dir.path}/ET_Tax_Backup_$dateStr.db';
-      await dbFile.copy(backupPath);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Backup ተዘጋጅቷል: ET_Tax_Backup_$dateStr.db'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
-
-      await Share.shareXFiles(
-        [XFile(backupPath)],
-        text: 'ET Tax & VAT Accounting Database Backup ($dateStr)',
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Backup ስህተት: $e'), backgroundColor: Colors.red),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
-  }
-
-  Future<void> _restoreDatabase() async {
-    setState(() => _isBusy = true);
-    try {
-      final result = await FilePicker.pickFiles(type: FileType.any);
-
-      if (result.isEmpty || result.first.path == null) {
-        setState(() => _isBusy = false);
-        return;
-      }
-
-      final pickedFile = File(result.first.path!);
-      if (!pickedFile.path.endsWith('.db')) {
-        throw 'እባክዎ ትክክለኛ የ .db Backup ፋይል ይምረጡ!';
-      }
-
-      final db = await DatabaseHelper.instance.database;
-      final currentDbPath = db.path;
-      await db.close();
-
-      await pickedFile.copy(currentDbPath);
-
-      if (mounted) {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Restore ተሳክቷል!'),
-            content: const Text(
-              'ዳታቤዙ በተሳካ ሁኔታ ወደ ነበረበት ተመልሷል። አዲሱን ዳታ ለማየት እባክዎ አፕሊኬሽኑን ዘግተው እንደገና ይክፈቱት።',
-            ),
-            actions: [
-              ElevatedButton(
-                onPressed: () => exit(0),
-                child: const Text('አፑን ዝጋ (Restart)'),
-              ),
-            ],
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Restore ስህተት: $e'), backgroundColor: Colors.red),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        children: [
-          Card(
-            elevation: 3,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Icon(Icons.backup, size: 48, color: Colors.blue),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'ዳታቤዝ Backup እና Restore',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'የድርጅትዎን መረጃ በ .db ፋይል በማስቀመጥ በሌላ ስልክ ወይም ኮምፒውተር ላይ Restore ማድረግ ይችላሉ።',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.black54, fontSize: 13),
-                  ),
-                  const SizedBox(height: 18),
-                  if (_isBusy)
-                    const CircularProgressIndicator()
-                  else ...[
-                    SizedBox(
-                      width: double.infinity,
-                      height: 46,
-                      child: ElevatedButton.icon(
-                        onPressed: _backupDatabase,
-                        icon: const Icon(Icons.cloud_upload),
-                        label: const Text('Backup አድርግ (Save & Share .db)'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blue[800],
-                          foregroundColor: Colors.white,
+                return Card(
+                  child: ListTile(
+                    title: Text(
+                      '[${asset['asset_account_id']}] ${asset['asset_name']}',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      'Cost: ${cost.toStringAsFixed(2)} | Rate: ${asset['depreciation_rate']}%\n'
+                      'Accum. Dep: ${accum.toStringAsFixed(2)} | Net Book Value: ${nbv.toStringAsFixed(2)} ETB',
+                    ),
+                    isThreeLine: true,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Post Depreciation',
+                          icon: const Icon(Icons.calculate, color: Colors.teal),
+                          onPressed: () => _showDepreciationDialog(asset),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 46,
-                      child: ElevatedButton.icon(
-                        onPressed: _restoreDatabase,
-                        icon: const Icon(Icons.restore),
-                        label: const Text('Restore አድርግ (Load .db File)'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.orange[800],
-                          foregroundColor: Colors.white,
+                        IconButton(
+                          tooltip: 'Delete Asset',
+                          icon: const Icon(Icons.delete, color: Colors.red),
+                          onPressed: () => _deleteItem('fixed_assets', asset['id']),
                         ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          Card(
-            elevation: 3,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Icon(Icons.event_available,
-                      size: 48, color: Colors.brown),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'የበጀት ዓመት መዝጊያ (Fiscal Year-End Closing)',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'የዓመቱ የገቢ እና የወጪ ሂሳቦች ተዘግተው የተጣራ ትርፍ/ኪሳራ ወደ Retained Earnings እንዲዛወር ያደርጋል።',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.black54, fontSize: 13),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                                'የበጀት ዓመቱ ሂሳብ በተሳካ ሁኔታ ተዘግቷል (Year-End Closed)!'),
-                            backgroundColor: Colors.green,
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.lock),
-                      label: const Text('የበጀት ዓመቱን ዝጋ (Close Fiscal Year)'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.brown[800],
-                        foregroundColor: Colors.white,
-                      ),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                );
+              },
             ),
-          ),
-        ],
-      ),
     );
   }
 }
