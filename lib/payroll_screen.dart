@@ -9,14 +9,10 @@ class PayrollScreen extends StatefulWidget {
 }
 
 class _PayrollScreenState extends State<PayrollScreen> {
-  int _selectedYear = DateTime.now().year;
-  int _selectedMonth = DateTime.now().month;
-  bool _isLoading = true;
+  final DatabaseHelper _dbHelper = DatabaseHelper.instance;
 
-  List<Map<String, dynamic>> _activeEmployees = [];
-  List<Map<String, dynamic>> _monthlyPayrollRuns = [];
-  final Map<int, TextEditingController> _overtimeControllers = {};
-  final Map<int, TextEditingController> _bonusControllers = {};
+  List<Map<String, dynamic>> _employees = [];
+  List<Map<String, dynamic>> _payrollRuns = [];
 
   @override
   void initState() {
@@ -24,350 +20,331 @@ class _PayrollScreenState extends State<PayrollScreen> {
     _loadData();
   }
 
-  @override
-  void dispose() {
-    for (final c in _overtimeControllers.values) {
-      c.dispose();
-    }
-    for (final c in _bonusControllers.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
-    final db = await DatabaseHelper.instance.database;
+    final db = await _dbHelper.database;
+    final emps = await db.query('employees', orderBy: 'emp_id ASC');
+    final runs = await db.query('payroll_runs', orderBy: 'id DESC');
 
-    final emps = await db.query('employees', where: 'is_active = 1', orderBy: 'emp_code ASC');
-    final runs = await db.query(
-      'payroll_runs',
-      where: 'fiscal_year = ? AND fiscal_month = ?',
-      whereArgs: [_selectedYear, _selectedMonth],
-      orderBy: 'id DESC',
-    );
-
-    for (final e in emps) {
-      final id = e['id'] as int;
-      _overtimeControllers.putIfAbsent(id, () => TextEditingController(text: '0'));
-      _bonusControllers.putIfAbsent(id, () => TextEditingController(text: '0'));
-    }
-
-    if (mounted) {
-      setState(() {
-        _activeEmployees = emps;
-        _monthlyPayrollRuns = runs;
-        _isLoading = false;
-      });
-    }
+    setState(() {
+      _employees = emps;
+      _payrollRuns = runs;
+    });
   }
+    Map<String, double> _calculateEthiopianPayroll({
+    required double basicSalary,
+    required double taxableAllowance,
+    required double nonTaxableAllowance,
+    required double overtime,
+  }) {
+    final grossPay = basicSalary + taxableAllowance + nonTaxableAllowance + overtime;
+    final taxableIncome = basicSalary + taxableAllowance + overtime;
 
-  // በአዲሱ የኢትዮጵያ የገቢ ግብር ህግ (ከ 2,000 ብር በላይ) መሰረት የሚሰላ
-  double _calculateEthiopianIncomeTax(double taxableIncome) {
+    double incomeTax = 0.0;
     if (taxableIncome <= 2000) {
-      return 0.0;
+      incomeTax = 0.0;
     } else if (taxableIncome <= 4000) {
-      return (taxableIncome * 0.15) - 300;
+      incomeTax = (taxableIncome * 0.15) - 300.0;
     } else if (taxableIncome <= 7000) {
-      return (taxableIncome * 0.20) - 500;
+      incomeTax = (taxableIncome * 0.20) - 500.0;
     } else if (taxableIncome <= 10000) {
-      return (taxableIncome * 0.25) - 850;
+      incomeTax = (taxableIncome * 0.25) - 850.0;
     } else if (taxableIncome <= 14000) {
-      return (taxableIncome * 0.30) - 1350;
+      incomeTax = (taxableIncome * 0.30) - 1350.0;
     } else {
-      return (taxableIncome * 0.35) - 2050;
+      incomeTax = (taxableIncome * 0.35) - 2050.0;
     }
+
+    if (incomeTax < 0) incomeTax = 0.0;
+
+    final employeePension = basicSalary * 0.07;
+    final employerPension = basicSalary * 0.11;
+    final netPay = grossPay - incomeTax - employeePension;
+
+    return {
+      'gross_pay': grossPay,
+      'income_tax': incomeTax,
+      'employee_pension': employeePension,
+      'employer_pension': employerPension,
+      'net_pay': netPay,
+    };
   }
-  Future<void> _processBatchPayroll() async {
-    if (_activeEmployees.isEmpty) {
+    void _showPayrollDialog([Map<String, dynamic>? existing]) {
+    if (_employees.isEmpty && existing == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('መጀመሪያ Maintain -> Employees ውስጥ ሰራተኞችን ይመዝግቡ።')),
+        const SnackBar(
+          content: Text('Please register employees in Maintain -> Employees first!'),
+          backgroundColor: Colors.orange,
+        ),
       );
       return;
     }
 
-    final db = await DatabaseHelper.instance.database;
-    final payDate = '$_selectedYear-${_selectedMonth.toString().padLeft(2, '0')}-28';
+    final now = DateTime.now();
+    final defaultPeriod = '${now.year}-${now.month.toString().padLeft(2, '0')}';
 
-    double totalGrossAll = 0;
-    double totalIncomeTaxAll = 0;
-    double totalEmpPension7All = 0;
-    double totalCompPension11All = 0;
-    double totalNetPayAll = 0;
+    final periodCtrl = TextEditingController(text: existing?['pay_period'] ?? defaultPeriod);
+    final empIdCtrl = TextEditingController(text: existing?['emp_id'] ?? '');
+    final empNameCtrl = TextEditingController(text: existing?['emp_name'] ?? '');
+    final basicCtrl = TextEditingController(text: (existing?['basic_salary'] ?? 0).toString());
+    final taxAllowCtrl = TextEditingController(text: (existing?['taxable_allowance'] ?? 0).toString());
+    final nonTaxAllowCtrl = TextEditingController(text: (existing?['non_taxable_allowance'] ?? 0).toString());
+    final oteCtrl = TextEditingController(text: (existing?['overtime'] ?? 0).toString());
 
-    for (final emp in _activeEmployees) {
-      final id = emp['id'] as int;
-      final empName = emp['full_name'].toString();
-      final empTin = emp['tin']?.toString() ?? '';
+    String selectedEmpId = existing?['emp_id']?.toString() ??
+        (_employees.isNotEmpty ? _employees.first['emp_id'].toString() : '');
 
-      final basic = (emp['basic_salary'] as num?)?.toDouble() ?? 0.0;
-      final transportNonTax = (emp['transport_non_tax'] as num?)?.toDouble() ?? 0.0;
-      final housingAllow = (emp['housing_allowance'] as num?)?.toDouble() ?? 0.0;
-      final positionAllow = (emp['position_allowance'] as num?)?.toDouble() ?? 0.0;
-      final otherTaxableAllow = (emp['other_taxable_allowance'] as num?)?.toDouble() ?? 0.0;
-
-      final overtime = double.tryParse(_overtimeControllers[id]?.text.trim() ?? '0') ?? 0.0;
-      final bonus = double.tryParse(_bonusControllers[id]?.text.trim() ?? '0') ?? 0.0;
-
-      final taxableAllowances = housingAllow + positionAllow + otherTaxableAllow + bonus;
-      final grossPay = basic + transportNonTax + taxableAllowances + overtime;
-      final taxableIncome = basic + taxableAllowances + overtime;
-
-      final incomeTax = _calculateEthiopianIncomeTax(taxableIncome);
-      final empPension7 = basic * 0.07;
-      final compPension11 = basic * 0.11;
-      final netPay = grossPay - incomeTax - empPension7;
-
-      totalGrossAll += grossPay;
-      totalIncomeTaxAll += incomeTax;
-      totalEmpPension7All += empPension7;
-      totalCompPension11All += compPension11;
-      totalNetPayAll += netPay;
-
-      await db.insert('payroll_runs', {
-        'pay_date': payDate,
-        'fiscal_year': _selectedYear,
-        'fiscal_month': _selectedMonth,
-        'employee_name': empName,
-        'employee_tin': empTin,
-        'basic_salary': basic,
-        'transport_non_tax': transportNonTax,
-        'housing_allowance': housingAllow,
-        'position_allowance': positionAllow,
-        'bonus_commission': bonus,
-        'taxable_allowance': taxableAllowances,
-        'non_taxable_allowance': transportNonTax,
-        'overtime': overtime,
-        'gross_pay': grossPay,
-        'income_tax': incomeTax,
-        'employee_pension_7': empPension7,
-        'employer_pension_11': compPension11,
-        'net_pay': netPay,
-      });
-
-      _overtimeControllers[id]?.text = '0';
-      _bonusControllers[id]?.text = '0';
+    if (existing == null && _employees.isNotEmpty) {
+      final first = _employees.first;
+      empIdCtrl.text = first['emp_id'].toString();
+      empNameCtrl.text = first['full_name'].toString();
+      basicCtrl.text = (first['basic_salary'] ?? 0).toString();
+      nonTaxAllowCtrl.text = (first['transport_allowance'] ?? 0).toString();
+      taxAllowCtrl.text = (first['other_allowance'] ?? 0).toString();
+      oteCtrl.text = (first['overtime_earnings'] ?? 0).toString();
     }
 
-    // Double-Entry Journal Posting (ከ Chart of Accounts ላይ በ Account Type ፈልጎ ያስገባል)
-    final accs = await db.query('chart_of_accounts');
-    String findCode(String type, String fallback) {
-      final match = accs.where((a) => a['account_type'] == type).toList();
-      return match.isNotEmpty ? match.first['account_code'].toString() : fallback;
-    }
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final basic = double.tryParse(basicCtrl.text) ?? 0.0;
+          final taxAllow = double.tryParse(taxAllowCtrl.text) ?? 0.0;
+          final nonTaxAllow = double.tryParse(nonTaxAllowCtrl.text) ?? 0.0;
+          final ote = double.tryParse(oteCtrl.text) ?? 0.0;
 
-    final salaryExpCode = findCode('Expenses', '6010');
-    final otherCLCode = findCode('Other Current Liabilities', '2120');
-    final cashCode = findCode('Cash', '1020');
-    final refNo = 'PAY-$_selectedYear-${_selectedMonth.toString().padLeft(2, '0')}';
+          final calc = _calculateEthiopianPayroll(
+            basicSalary: basic,
+            taxableAllowance: taxAllow,
+            nonTaxableAllowance: nonTaxAllow,
+            overtime: ote,
+          );
 
-    // 1. Debit Salaries & Wages Expense
-    await DatabaseHelper.instance.postJournalLine(
-      date: payDate,
-      fiscalYear: _selectedYear,
-      fiscalMonth: _selectedMonth,
-      referenceNo: refNo,
-      description: 'Monthly Salaries & Wages Expense ($_selectedYear-$_selectedMonth)',
-      accountCode: salaryExpCode,
-      debit: totalGrossAll,
-      sourceModule: 'Payroll',
-    );
+          return AlertDialog(
+            title: Text(existing == null ? 'Process Employee Payroll (OTE)' : 'Edit Payroll Entry'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: periodCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Payroll Month / Period (YYYY-MM) *',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  if (_employees.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: DropdownButtonFormField<String>(
+                        value: _employees.any((e) => e['emp_id'].toString() == selectedEmpId)
+                            ? selectedEmpId
+                            : _employees.first['emp_id'].toString(),
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Select Employee (from Maintain Employees) *',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: _employees.map((emp) {
+                          return DropdownMenuItem<String>(
+                            value: emp['emp_id'].toString(),
+                            child: Text('${emp['emp_id']} - ${emp['full_name']} (${emp['basic_salary']} ETB)'),
+                          );
+                        }).toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            final matched = _employees.firstWhere((e) => e['emp_id'].toString() == val);
+                            setDialogState(() {
+                              selectedEmpId = val;
+                              empIdCtrl.text = matched['emp_id'].toString();
+                              empNameCtrl.text = matched['full_name'].toString();
+                              basicCtrl.text = (matched['basic_salary'] ?? 0).toString();
+                              nonTaxAllowCtrl.text = (matched['transport_allowance'] ?? 0).toString();
+                              taxAllowCtrl.text = (matched['other_allowance'] ?? 0).toString();
+                              oteCtrl.text = (matched['overtime_earnings'] ?? 0).toString();
+                            });
+                          }
+                        },
+                      ),
+                    ),
+                                    Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: basicCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setDialogState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Basic Salary (ETB)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: oteCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setDialogState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Overtime / OTE (ETB) *',
+                            border: OutlineInputBorder(),
+                            fillColor: Color(0xFFF3E5F5),
+                            filled: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: nonTaxAllowCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setDialogState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Transport (Non-Tax)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: taxAllowCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setDialogState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Taxable Allowance',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.purple.shade50,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'Gross Pay: ${calc['gross_pay']!.toStringAsFixed(2)} ETB\n'
+                      'Income Tax: -${calc['income_tax']!.toStringAsFixed(2)} | Emp Pension (7%): -${calc['employee_pension']!.toStringAsFixed(2)}\n'
+                      'Employer Pension (11%): ${calc['employer_pension']!.toStringAsFixed(2)} ETB\n'
+                      'Net Pay: ${calc['net_pay']!.toStringAsFixed(2)} ETB',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: () async {
+                  if (empNameCtrl.text.trim().isEmpty) return;
+                  final db = await _dbHelper.database;
+                  final data = {
+                    'pay_period': periodCtrl.text.trim(),
+                    'emp_id': empIdCtrl.text.trim(),
+                    'emp_name': empNameCtrl.text.trim(),
+                    'basic_salary': basic,
+                    'taxable_allowance': taxAllow,
+                    'non_taxable_allowance': nonTaxAllow,
+                    'overtime': ote,
+                    'gross_pay': calc['gross_pay'],
+                    'income_tax': calc['income_tax'],
+                    'employee_pension': calc['employee_pension'],
+                    'employer_pension': calc['employer_pension'],
+                    'net_pay': calc['net_pay'],
+                  };
 
-    // 2. Debit Employer Pension Expense (11%)
-    await DatabaseHelper.instance.postJournalLine(
-      date: payDate,
-      fiscalYear: _selectedYear,
-      fiscalMonth: _selectedMonth,
-      referenceNo: refNo,
-      description: 'Employer Pension Contribution 11% ($_selectedYear-$_selectedMonth)',
-      accountCode: salaryExpCode,
-      debit: totalCompPension11All,
-      sourceModule: 'Payroll',
-    );
+                  if (existing == null) {
+                    await db.insert('payroll_runs', data);
+                  } else {
+                    await db.update('payroll_runs', data, where: 'id = ?', whereArgs: [existing['id']]);
+                  }
 
-    // 3. Credit Income Tax & Pension Payable (7% + 11%)
-    await DatabaseHelper.instance.postJournalLine(
-      date: payDate,
-      fiscalYear: _selectedYear,
-      fiscalMonth: _selectedMonth,
-      referenceNo: refNo,
-      description: 'Employee Income Tax & Pension Payable (7%+11%)',
-      accountCode: otherCLCode,
-      credit: totalIncomeTaxAll + totalEmpPension7All + totalCompPension11All,
-      sourceModule: 'Payroll',
-    );
-
-    // 4. Credit Cash / Bank for Net Pay
-    await DatabaseHelper.instance.postJournalLine(
-      date: payDate,
-      fiscalYear: _selectedYear,
-      fiscalMonth: _selectedMonth,
-      referenceNo: refNo,
-      description: 'Net Salaries Paid to Employees ($_selectedYear-$_selectedMonth)',
-      accountCode: cashCode,
-      credit: totalNetPayAll,
-      sourceModule: 'Payroll',
-    );
-
-    await _loadData();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('የ ${_activeEmployees.length} ሰራተኞች ደመወዝ በተሳካ ሁኔታ ተሰርቶ ወደ Journal ገብቷል!'),
-        backgroundColor: Colors.green.shade800,
+                  if (context.mounted) Navigator.pop(context);
+                  _loadData();
+                },
+                child: const Text('Save Payroll'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
-    @override
+   Future<void> _deletePayroll(int id) async {
+    final db = await _dbHelper.database;
+    await db.delete('payroll_runs', where: 'id = ?', whereArgs: [id]);
+    _loadData();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Batch Payroll & Pension (Ethiopia)'),
-        backgroundColor: const Color(0xFF1B5E20),
-        foregroundColor: Colors.white,
+      appBar: AppBar(title: const Text('Payroll & Pension (ET Tax Law)')),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _showPayrollDialog(),
+        icon: const Icon(Icons.add),
+        label: const Text('Process Employee Payroll'),
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  color: Colors.grey.shade200,
-                  child: Row(
-                    children: [
-                      const Text('የደመወዝ ወር፡ ', style: TextStyle(fontWeight: FontWeight.bold)),
-                      DropdownButton<int>(
-                        value: _selectedYear,
-                        items: List.generate(10, (i) => 2020 + i)
-                            .map((y) => DropdownMenuItem(value: y, child: Text('$y')))
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() => _selectedYear = val);
-                            _loadData();
-                          }
-                        },
-                      ),
-                      const SizedBox(width: 12),
-                      DropdownButton<int>(
-                        value: _selectedMonth,
-                        items: List.generate(12, (i) => i + 1)
-                            .map((m) => DropdownMenuItem(value: m, child: Text('Month $m')))
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() => _selectedMonth = val);
-                            _loadData();
-                          }
-                        },
-                      ),
-                    ],
-                  ),
+      body: _payrollRuns.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text(
+                  'No payroll processed yet. Tap below to select an employee from Maintain Employees and enter Overtime (OTE).',
+                  textAlign: TextAlign.center,
                 ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.all(12),
-                    children: [
-                      const Text(
-                        '1. ንቁ ሰራተኞች (Overtime ወይም Bonus ካለ ብቻ ይሙሉ)',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1B5E20)),
-                      ),
-                      const SizedBox(height: 8),
-                      if (_activeEmployees.isEmpty)
-                        const Card(
-                          child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Text('በ Maintain -> Employees ውስጥ የተመዘገበ ሰራተኛ የለም። መጀመሪያ ሰራተኞችን እዚያ ይመዝግቡ።'),
-                          ),
-                        )
-                      else
-                        ..._activeEmployees.map((emp) {
-                          final id = emp['id'] as int;
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            child: Padding(
-                              padding: const EdgeInsets.all(10),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${emp['emp_code']} - ${emp['full_name']} (Basic: ${emp['basic_salary']} ETB)',
-                                    style: const TextStyle(fontWeight: FontWeight.bold),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: TextField(
-                                          controller: _overtimeControllers[id],
-                                          keyboardType: TextInputType.number,
-                                          decoration: const InputDecoration(
-                                            labelText: 'Overtime (ETB)',
-                                            border: OutlineInputBorder(),
-                                            isDense: true,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: TextField(
-                                          controller: _bonusControllers[id],
-                                          keyboardType: TextInputType.number,
-                                          decoration: const InputDecoration(
-                                            labelText: 'Bonus / Comm.',
-                                            border: OutlineInputBorder(),
-                                            isDense: true,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        }),
-                      const SizedBox(height: 10),
-                      ElevatedButton.icon(
-                        onPressed: _processBatchPayroll,
-                        icon: const Icon(Icons.playlist_add_check),
-                        label: Text('የሁሉንም (${_activeEmployees.length}) ሰራተኞች ደመወዝ በአንዴ መዝግብ'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF1B5E20),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.all(12),
+              itemCount: _payrollRuns.length,
+              itemBuilder: (context, index) {
+                final p = _payrollRuns[index];
+                return Card(
+                  child: ListTile(
+                    title: Text(
+                      '[${p['pay_period']}] ${p['emp_id']} - ${p['emp_name']}',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      'Basic: ${p['basic_salary']} | OTE: ${p['overtime']} | Gross: ${p['gross_pay']} ETB\n'
+                      'Tax: ${p['income_tax']} | Pen(7%/11%): ${p['employee_pension']}/${p['employer_pension']} | Net: ${p['net_pay']} ETB',
+                    ),
+                    isThreeLine: true,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.edit, color: Colors.blue),
+                          onPressed: () => _showPayrollDialog(p),
                         ),
-                      ),
-                      const SizedBox(height: 18),
-                      const Text(
-                        '2. በዚህ ወር የተከፈሉ የደመወዝ ዝርዝሮች (Processed Payroll)',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1B5E20)),
-                      ),
-                      const SizedBox(height: 6),
-                      if (_monthlyPayrollRuns.isEmpty)
-                        const Text('ለዚህ ወር ገና ደመወዝ አልተሰራም።', style: TextStyle(color: Colors.grey))
-                      else
-                        ..._monthlyPayrollRuns.map((run) => Card(
-                              color: Colors.green.shade50,
-                              child: ListTile(
-                                dense: true,
-                                title: Text('${run['employee_name']} (TIN: ${run['employee_tin'] ?? 'N/A'})',
-                                    style: const TextStyle(fontWeight: FontWeight.bold)),
-                                subtitle: Text(
-                                    'Gross: ${(run['gross_pay'] as num).toStringAsFixed(2)} | Tax: ${(run['income_tax'] as num).toStringAsFixed(2)} | Pension (7%/11%): ${(run['employee_pension_7'] as num).toStringAsFixed(2)} / ${(run['employer_pension_11'] as num).toStringAsFixed(2)}'),
-                                trailing: Text(
-                                  'Net: ${(run['net_pay'] as num).toStringAsFixed(2)}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1B5E20)),
-                                ),
-                              ),
-                            )),
-                    ],
+                        IconButton(
+                          icon: const Icon(Icons.delete, color: Colors.red),
+                          onPressed: () => _deletePayroll(p['id']),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                );
+              },
             ),
     );
   }
 }
 
+
+  
+                  
+  
   
