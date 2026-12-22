@@ -45,9 +45,7 @@ class _MaintainScreenState extends State<MaintainScreen> with SingleTickerProvid
       _employees = emps;
     });
   }
-
-  // ==================== 1. CHART OF ACCOUNTS ====================
-  void _showAccountDialog([Map<String, dynamic>? existing]) {
+    void _showAccountDialog([Map<String, dynamic>? existing]) {
     final idCtrl = TextEditingController(text: existing?['account_id'] ?? '');
     final descCtrl = TextEditingController(text: existing?['description'] ?? '');
     final balCtrl = TextEditingController(text: (existing?['beginning_balance'] ?? 0).toString());
@@ -164,9 +162,8 @@ class _MaintainScreenState extends State<MaintainScreen> with SingleTickerProvid
         ),
       ),
     );
-  }
-    // ==================== 2. CUSTOMERS & VENDORS ====================
-  void _showPartyDialog(String partyType, [Map<String, dynamic>? existing]) {
+    }
+    void _showPartyDialog(String partyType, [Map<String, dynamic>? existing]) {
     final nameCtrl = TextEditingController(text: existing?['name'] ?? '');
     final tinCtrl = TextEditingController(text: existing?['tin'] ?? '');
     final addressCtrl = TextEditingController(text: existing?['address'] ?? '');
@@ -251,7 +248,6 @@ class _MaintainScreenState extends State<MaintainScreen> with SingleTickerProvid
     );
   }
 
-  // ==================== 3. INVENTORY (WITH ON-HAND AMOUNT) ====================
   void _showInventoryDialog([Map<String, dynamic>? existing]) {
     final codeCtrl = TextEditingController(text: existing?['item_code'] ?? '');
     final descCtrl = TextEditingController(text: existing?['description'] ?? '');
@@ -360,8 +356,7 @@ class _MaintainScreenState extends State<MaintainScreen> with SingleTickerProvid
       ),
     );
   }
-    // ==================== 4. FIXED ASSETS (LINKED TO CHART OF ACCOUNTS) ====================
-  void _showFixedAssetDialog([Map<String, dynamic>? existing]) {
+    void _showFixedAssetDialog([Map<String, dynamic>? existing]) {
     if (_accounts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please register Fixed Asset accounts in Chart of Accounts first!')),
@@ -480,7 +475,6 @@ class _MaintainScreenState extends State<MaintainScreen> with SingleTickerProvid
     );
   }
 
-  // ==================== 5. EMPLOYEES (LINKED TO PAYROLL) ====================
   void _showEmployeeDialog([Map<String, dynamic>? existing]) {
     final idCtrl = TextEditingController(text: existing?['emp_id'] ?? '');
     final nameCtrl = TextEditingController(text: existing?['full_name'] ?? '');
@@ -770,3 +764,5 @@ class _MaintainScreenState extends State<MaintainScreen> with SingleTickerProvid
     );
   }
 }
+
+  
