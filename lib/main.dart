@@ -425,8 +425,9 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
             tooltip: 'License & Activation',
             onPressed: () => Navigator.push(
               context,
-      MaterialPageRoute(  builder: (_) => const ActivationScreen(nextScreen: MainDashboardScreen()),
-), 
+              MaterialPageRoute(
+                builder: (_) => const ActivationScreen(nextScreen: MainDashboardScreen()),
+              ),
             ),
           ),
         ],
