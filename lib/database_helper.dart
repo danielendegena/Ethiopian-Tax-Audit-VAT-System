@@ -24,7 +24,6 @@ class DatabaseHelper {
   }
 
   Future<void> _onCreate(Database db, int version) async {
-    // 1. Company Profile
     await db.execute('''
       CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,7 +36,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // 2. Users & Security Password
     await db.execute('''
       CREATE TABLE users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,7 +45,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // 3. Chart of Accounts (Customizable Type & IFRS Classification)
     await db.execute('''
       CREATE TABLE chart_of_accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,11 +57,10 @@ class DatabaseHelper {
       )
     ''');
 
-    // 4. Parties (Customers & Vendors with Address, Credit Limit, License/TIN status)
     await db.execute('''
       CREATE TABLE parties (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        party_type TEXT, -- 'Customer' or 'Vendor'
+        party_type TEXT,
         name TEXT,
         tin TEXT,
         address TEXT,
@@ -74,7 +70,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // 5. Inventory (With On-Hand Qty and On-Hand Total Value/Amount)
     await db.execute('''
       CREATE TABLE inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -88,7 +83,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // 6. Fixed Assets (Linked to Chart of Accounts)
     await db.execute('''
       CREATE TABLE fixed_assets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,7 +95,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // 7. Employees (Linked to Payroll)
     await db.execute('''
       CREATE TABLE employees (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -115,16 +108,15 @@ class DatabaseHelper {
       )
     ''');
 
-    // 8. Transactions (Sales & Purchases)
     await db.execute('''
       CREATE TABLE transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        trans_type TEXT, -- 'Sale' or 'Purchase'
+        trans_type TEXT,
         date TEXT,
         reference_no TEXT,
         party_name TEXT,
         party_tin TEXT,
-        item_category TEXT, -- 'Inventory', 'Operating Expense', 'Fixed Asset'
+        item_category TEXT,
         description TEXT,
         quantity REAL DEFAULT 1,
         unit_price REAL DEFAULT 0,
@@ -138,7 +130,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // 9. Payroll Runs (Payroll Register Sheet data)
     await db.execute('''
       CREATE TABLE payroll_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -157,7 +148,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // 10. Journal Entries
     await db.execute('''
       CREATE TABLE journal_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
