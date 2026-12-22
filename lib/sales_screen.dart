@@ -44,7 +44,7 @@ class _SalesScreenState extends State<SalesScreen> {
       _inventory = invList;
     });
   }
-   Future<Map<String, dynamic>?> _showQuickAddCustomerDialog() async {
+    Future<Map<String, dynamic>?> _showQuickAddCustomerDialog() async {
     final nameCtrl = TextEditingController();
     final tinCtrl = TextEditingController();
     final addrCtrl = TextEditingController();
@@ -121,7 +121,7 @@ class _SalesScreenState extends State<SalesScreen> {
         ],
       ),
     );
-  }
+    }
     void _showSalesDialog([Map<String, dynamic>? existing]) {
     final dateCtrl = TextEditingController(
       text: existing?['date'] ?? DateTime.now().toIso8601String().split('T').first,
@@ -446,7 +446,6 @@ class _SalesScreenState extends State<SalesScreen> {
 
                   if (existing == null) {
                     await db.insert('transactions', data);
-                    // Reduce inventory stock if selected from Maintain Inventory
                     if (itemCategory == 'Inventory' && selectedItemCode != 'CUSTOM') {
                       final invItem = _inventory.firstWhere((i) => i['item_code'] == selectedItemCode);
                       final newQty = ((invItem['qty_on_hand'] as num?)?.toDouble() ?? 0.0) - qty;
@@ -475,7 +474,7 @@ class _SalesScreenState extends State<SalesScreen> {
         },
       ),
     );
-  }
+    }
     Future<void> _deleteSale(int id) async {
     final db = await _dbHelper.database;
     await db.delete('transactions', where: 'id = ?', whereArgs: [id]);
@@ -530,7 +529,3 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 }
 
-  
-                
-  
-  
