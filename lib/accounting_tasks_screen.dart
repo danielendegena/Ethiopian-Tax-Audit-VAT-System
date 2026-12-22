@@ -36,6 +36,7 @@ class _AccountingTasksScreenState extends State<AccountingTasksScreen>
       _journalEntries = journals;
     });
   }
+
     void _showJournalDialog([Map<String, dynamic>? existing]) {
     if (_accounts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -170,8 +171,8 @@ class _AccountingTasksScreenState extends State<AccountingTasksScreen>
         ),
       ),
     );
-    }
-    void _showDepreciationDialog([Map<String, dynamic>? existingAsset]) {
+  }
+  void _showDepreciationDialog([Map<String, dynamic>? existingAsset]) {
     if (_accounts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please register accounts in Chart of Accounts first!')),
@@ -335,6 +336,7 @@ class _AccountingTasksScreenState extends State<AccountingTasksScreen>
                     if (val != null) setDialogState(() => accumDepAccId = val);
                   },
                 ),
+
                                 const SizedBox(height: 14),
                 Container(
                   width: double.infinity,
@@ -413,7 +415,8 @@ class _AccountingTasksScreenState extends State<AccountingTasksScreen>
         ),
       ),
     );
-    }
+  }
+
     Future<void> _deleteItem(String table, int id) async {
     final db = await _dbHelper.database;
     await db.delete(table, where: 'id = ?', whereArgs: [id]);
@@ -554,3 +557,6 @@ class _AccountingTasksScreenState extends State<AccountingTasksScreen>
     );
   }
 }
+
+
+  
