@@ -18,11 +18,40 @@ class _MaintainScreenState extends State<MaintainScreen>
   List<Map<String, dynamic>> _customers = [];
   List<Map<String, dynamic>> _vendors = [];
   List<Map<String, dynamic>> _inventory = [];
+  List<Map<String, dynamic>> _fixedAssets = [];
+
+  // Ethiopian Income Tax Law Straight-Line Depreciation Rates
+  static const List<Map<String, dynamic>> ethiopianTaxAssetRates = [
+    {
+      'label': '25% - Computers, Software & Data Storage',
+      'rate': 25.0,
+    },
+    {
+      'label': '20% - Motor Vehicles, Plant, Machinery & Equipment',
+      'rate': 20.0,
+    },
+    {
+      'label': '15% - Mining & Oil/Gas Exploration Assets',
+      'rate': 15.0,
+    },
+    {
+      'label': '10% - Intangible Assets (Patents, Licenses)',
+      'rate': 10.0,
+    },
+    {
+      'label': '5% - Buildings & Structural Improvements',
+      'rate': 5.0,
+    },
+    {
+      'label': '0% - Land / Non-Depreciable Assets',
+      'rate': 0.0,
+    },
+  ];
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
     _loadAll();
   }
 
@@ -35,12 +64,14 @@ class _MaintainScreenState extends State<MaintainScreen>
     final vend = await db.query('parties',
         where: "party_type = 'Vendor'", orderBy: 'name ASC');
     final inv = await db.query('inventory', orderBy: 'description ASC');
+    final assets = await db.query('fixed_assets', orderBy: 'asset_name ASC');
 
     setState(() {
       _accounts = acc;
       _customers = cust;
       _vendors = vend;
       _inventory = inv;
+      _fixedAssets = assets;
     });
   }
     void _showAccountDialog([Map<String, dynamic>? existing]) {
@@ -327,12 +358,242 @@ class _MaintainScreenState extends State<MaintainScreen>
         ],
       ),
     );
-    }
-    @override
+  }
+
+  void _showFixedAssetDialog([Map<String, dynamic>? existing]) {
+    final codeCtrl = TextEditingController(
+        text: existing?['asset_code'] ??
+            'FA-${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}');
+    final nameCtrl =
+        TextEditingController(text: existing?['asset_name'] ?? '');
+    final dateCtrl = TextEditingController(
+        text: existing?['acquisition_date'] ??
+            DateTime.now().toIso8601String().split('T').first);
+    final costCtrl =
+        TextEditingController(text: (existing?['cost'] ?? '').toString());
+    final accDepCtrl = TextEditingController(
+        text: (existing?['accumulated_dep'] ?? '0').toString());
+
+    String selectedCategory = existing?['tax_category'] ??
+        ethiopianTaxAssetRates[1]['label'].toString();
+    double selectedRate =
+        (existing?['depreciation_rate'] as num?)?.toDouble() ?? 20.0;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final double costVal = double.tryParse(costCtrl.text) ?? 0.0;
+          final double annualDep = costVal * (selectedRate / 100.0);
+
+          return AlertDialog(
+            title: Text(existing == null
+                ? 'Register Fixed Asset (ET Tax Law)'
+                : 'Edit Fixed Asset'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: codeCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'Asset Tag / ID',
+                        border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'Fixed Asset Name *',
+                        border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    value: ethiopianTaxAssetRates
+                            .any((e) => e['label'] == selectedCategory)
+                        ? selectedCategory
+                        : ethiopianTaxAssetRates.first['label'].toString(),
+                    decoration: const InputDecoration(
+                      labelText: 'Ethiopian Tax Depreciation Rate *',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: ethiopianTaxAssetRates
+                        .map((item) => DropdownMenuItem<String>(
+                              value: item['label'].toString(),
+                              child: Text(item['label'].toString(),
+                                  overflow: TextOverflow.ellipsis),
+                            ))
+                        .toList(),
+                    onChanged: (val) {
+                      setS(() {
+                        selectedCategory = val!;
+                        final found = ethiopianTaxAssetRates
+                            .firstWhere((e) => e['label'] == val);
+                        selectedRate = (found['rate'] as num).toDouble();
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: dateCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'Acquisition Date (YYYY-MM-DD)',
+                        border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: costCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                        labelText: 'Acquisition Cost (ETB) *',
+                        border: OutlineInputBorder()),
+                    onChanged: (_) => setS(() {}),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: accDepCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                        labelText: 'Prior Accumulated Depreciation (ETB)',
+                        border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.green.shade50,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Annual Tax Depreciation Rate:'),
+                            Text('${selectedRate.toStringAsFixed(0)}%',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Annual Depreciation Expense:'),
+                            Text('ETB ${annualDep.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+Use code with caution.
+child: const Text('Cancel')),
+ElevatedButton(
+onPressed: () async {
+if (nameCtrl.text.trim().isEmpty || costVal <= 0) return;
+final db = await _dbHelper.database;
+final dateStr = dateCtrl.text.trim();
+final tagStr = codeCtrl.text.trim();
+final assetName = nameCtrl.text.trim();
+final data = {
+'asset_code': tagStr,
+'asset_name': assetName,
+'tax_category': selectedCategory,
+'depreciation_rate': selectedRate,
+'acquisition_date': dateStr,
+'cost': costVal,
+'accumulated_dep':
+double.tryParse(accDepCtrl.text) ?? 0.0,
+};
+if (existing == null) {
+await db.insert('fixed_assets', data);
+// Post Fixed Asset Acquisition & Annual Depreciation to Journal
+await _dbHelper.postJournalLine(
+date: dateStr,
+referenceNo: tagStr,
+fsNo: tagStr,
+accountId: '1500',
+accountName: 'Property, Plant & Equipment',
+description: 'Fixed Asset Acquired: $assetName',
+debit: costVal,
+credit: 0,
+sourceType: 'FixedAsset',
+);
+await _dbHelper.postJournalLine(
+date: dateStr,
+referenceNo: tagStr,
+fsNo: tagStr,
+accountId: '1010',
+accountName: 'Cash at Bank',
+description: 'Payment for Asset: $assetName',
+debit: 0,
+credit: costVal,
+sourceType: 'FixedAsset',
+);
+if (annualDep > 0) {
+await _dbHelper.postJournalLine(
+date: dateStr,
+referenceNo: '$tagStr-DEP',
+fsNo: '$tagStr-DEP',
+accountId: '5400',
+accountName: 'Tax Depreciation Expense',
+description:
+'Annual Tax Depreciation (${selectedRate.toStringAsFixed(0)}%) - $assetName',
+debit: annualDep,
+credit: 0,
+sourceType: 'Depreciation',
+);
+await _dbHelper.postJournalLine(
+date: dateStr,
+referenceNo: '$tagStr-DEP',
+fsNo: '$tagStr-DEP',
+accountId: '1510',
+accountName: 'Accumulated Depreciation',
+description:
+'Accum. Depreciation (${selectedRate.toStringAsFixed(0)}%) - $assetName',
+debit: 0,
+credit: annualDep,
+sourceType: 'Depreciation',
+);
+}
+} else {
+await db.update('fixed_assets', data,
+where: 'id = ?', whereArgs: [existing['id']]);
+}
+await _loadAll();
+if (ctx.mounted) Navigator.pop(ctx);
+},
+child: const Text('Save Asset'),
+),
+],
+);
+},
+),
+);
+  }
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Maintain Records'),
+        title: const Text('Maintain Master Records'),
         bottom: TabBar(
           controller: _tabController,
           labelColor: Colors.white,
@@ -343,6 +604,7 @@ class _MaintainScreenState extends State<MaintainScreen>
             Tab(text: 'Customers'),
             Tab(text: 'Vendors'),
             Tab(text: 'Inventory / Items'),
+            Tab(text: 'Fixed Assets (Tax Dep.)'),
           ],
         ),
       ),
@@ -401,6 +663,29 @@ class _MaintainScreenState extends State<MaintainScreen>
                   icon: const Icon(Icons.edit, color: Colors.blue),
                   onPressed: () => _showInventoryDialog(i)),
             ),
+          ),
+          _buildListTab(
+            items: _fixedAssets,
+            onAdd: () => _showFixedAssetDialog(),
+            itemBuilder: (fa) {
+              final cost = (fa['cost'] as num?)?.toDouble() ?? 0.0;
+              final rate =
+                  (fa['depreciation_rate'] as num?)?.toDouble() ?? 0.0;
+              final annDep = cost * (rate / 100.0);
+              return ListTile(
+                title: Text(
+                    '${fa['asset_name']} (${rate.toStringAsFixed(0)}% Tax Rate)',
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text(
+                  '${fa['tax_category']}\n'
+                  'Cost: ETB ${cost.toStringAsFixed(2)} | Annual Dep: ETB ${annDep.toStringAsFixed(2)}',
+                ),
+                isThreeLine: true,
+                trailing: IconButton(
+                    icon: const Icon(Icons.edit, color: Colors.blue),
+                    onPressed: () => _showFixedAssetDialog(fa)),
+              );
+            },
           ),
         ],
       ),
