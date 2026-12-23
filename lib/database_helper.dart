@@ -27,13 +27,14 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: _createDB,
+      onUpgrade: _upgradeDB,
     );
   }
 
   Future<void> _createDB(Database db, int version) async {
-        // 1. Company Profile (Flexible columns - No NOT NULL crash)
+    // 1. Company Profile
     await db.execute('''
       CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,11 +58,13 @@ class DatabaseHelper {
       CREATE TABLE app_settings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         setting_key TEXT UNIQUE NOT NULL,
-        setting_value TEXT NOT NULL
+        setting_value TEXT NOT NULL,
+        `key` TEXT,
+        `value` TEXT
       )
     ''');
 
-    // 3. Chart of Accounts (Supports both account_id/account_name AND code/name)
+    // 3. Chart of Accounts
     await db.execute('''
       CREATE TABLE chart_of_accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,7 +78,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 4. Journal Entries (Supports postJournalLine & General Ledger)
+    // 4. Journal Entries
     await db.execute('''
       CREATE TABLE journal_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,7 +96,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 5. Source Documents (10+ Years Tax Archive)
+    // 5. Source Documents
     await db.execute('''
       CREATE TABLE source_documents (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -115,7 +118,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 6. Parties (Customers & Vendors with 3% / 30% WHT)
+    // 6. Parties
     await db.execute('''
       CREATE TABLE parties (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -143,8 +146,7 @@ class DatabaseHelper {
         vat_type TEXT DEFAULT '15% Standard'
       )
     ''');
-
-    // 8. Employees
+        // 8. Employees
     await db.execute('''
       CREATE TABLE employees (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -158,7 +160,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 9. Fixed Assets (Ethiopian Tax Law Rates: 25%, 20%, 15%, 10%, 5%, 0%)
+    // 9. Fixed Assets
     await db.execute('''
       CREATE TABLE fixed_assets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,7 +175,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 10. Transactions (Sales & Purchases)
+    // 10. Transactions
     await db.execute('''
       CREATE TABLE transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -220,12 +222,93 @@ class DatabaseHelper {
       )
     ''');
 
+    // 12. Bank Reconciliation
+    await db.execute('''
+      CREATE TABLE bank_reconciliations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bank_account_id TEXT NOT NULL,
+        bank_name TEXT,
+        statement_date TEXT NOT NULL,
+        statement_balance REAL DEFAULT 0.0,
+        book_balance REAL DEFAULT 0.0,
+        deposits_in_transit REAL DEFAULT 0.0,
+        outstanding_checks REAL DEFAULT 0.0,
+        nsf_amount REAL DEFAULT 0.0,
+        bank_error_increase REAL DEFAULT 0.0,
+        bank_error_decrease REAL DEFAULT 0.0,
+        other_bank_increase REAL DEFAULT 0.0,
+        other_bank_decrease REAL DEFAULT 0.0,
+        adjusted_bank_balance REAL DEFAULT 0.0,
+        adjusted_book_balance REAL DEFAULT 0.0,
+        difference REAL DEFAULT 0.0,
+        notes TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      )
+    ''');
+
     await db.insert('app_settings', {
       'setting_key': 'app_password',
       'setting_value': '1234',
+      'key': 'app_password',
+      'value': '1234',
     });
 
     await _seedDefaultAccounts(db);
+  }
+
+  // Safe schema migration: existing records are retained.
+  Future<void> _upgradeDB(
+      Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      final columns = await db.rawQuery(
+        'PRAGMA table_info(app_settings)',
+      );
+
+      final names = columns
+          .map((row) => row['name'].toString())
+          .toSet();
+
+      if (!names.contains('key')) {
+        await db.execute(
+          'ALTER TABLE app_settings ADD COLUMN `key` TEXT',
+        );
+      }
+
+      if (!names.contains('value')) {
+        await db.execute(
+          'ALTER TABLE app_settings ADD COLUMN `value` TEXT',
+        );
+      }
+
+      await db.execute('''
+        UPDATE app_settings
+        SET `key` = setting_key, `value` = setting_value
+        WHERE `key` IS NULL OR `value` IS NULL
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS bank_reconciliations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          bank_account_id TEXT NOT NULL,
+          bank_name TEXT,
+          statement_date TEXT NOT NULL,
+          statement_balance REAL DEFAULT 0.0,
+          book_balance REAL DEFAULT 0.0,
+          deposits_in_transit REAL DEFAULT 0.0,
+          outstanding_checks REAL DEFAULT 0.0,
+          nsf_amount REAL DEFAULT 0.0,
+          bank_error_increase REAL DEFAULT 0.0,
+          bank_error_decrease REAL DEFAULT 0.0,
+          other_bank_increase REAL DEFAULT 0.0,
+          other_bank_decrease REAL DEFAULT 0.0,
+          adjusted_bank_balance REAL DEFAULT 0.0,
+          adjusted_book_balance REAL DEFAULT 0.0,
+          difference REAL DEFAULT 0.0,
+          notes TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+      ''');
+    }
   }
     Future<void> _seedDefaultAccounts(Database db) async {
     final defaultAccounts = [
@@ -274,9 +357,7 @@ class DatabaseHelper {
     }
   }
 
-  // ===========================================================================
-  // JOURNAL POSTING & 10-YEAR SOURCE DOCUMENT ARCHIVING
-  // ===========================================================================
+  // JOURNAL POSTING & SOURCE DOCUMENT ARCHIVING
 
   Future<void> postJournalLine({
     required String date,
@@ -341,10 +422,7 @@ class DatabaseHelper {
       'payment_method': paymentMethod,
     });
   }
-
-  // ===========================================================================
-  // COMPANY PROFILE, PASSWORD & ETHIOPIAN AMENDED TAX CALCULATOR
-  // ===========================================================================
+    // COMPANY PROFILE & PASSWORD
 
   Future<Map<String, dynamic>?> getCompanyProfile() async {
     final db = await database;
@@ -355,40 +433,199 @@ class DatabaseHelper {
   Future<void> saveCompanyProfile(Map<String, dynamic> data) async {
     final db = await database;
     final existing = await getCompanyProfile();
+
     if (existing == null) {
       await db.insert('company', data);
     } else {
-      await db.update('company', data, where: 'id = ?', whereArgs: [existing['id']]);
+      await db.update(
+        'company',
+        data,
+        where: 'id = ?',
+        whereArgs: [existing['id']],
+      );
     }
   }
 
   Future<String> getAppPassword() async {
     final db = await database;
-    final res = await db.query('app_settings',
-        where: 'setting_key = ?', whereArgs: ['app_password']);
+
+    final res = await db.query(
+      'app_settings',
+      where: 'setting_key = ? OR `key` = ?',
+      whereArgs: ['app_password', 'app_password'],
+      limit: 1,
+    );
+
     if (res.isNotEmpty) {
-      return res.first['setting_value'].toString();
+      final value =
+          res.first['setting_value'] ?? res.first['value'];
+      return value?.toString() ?? '1234';
     }
+
     return '1234';
   }
 
   Future<void> updateAppPassword(String newPassword) async {
+    await setAppSetting('app_password', newPassword);
+  }
+
+  Future<void> setAppSetting(String key, String value) async {
     final db = await database;
-    await db.insert(
+
+    final rows = await db.query(
       'app_settings',
-      {'setting_key': 'app_password', 'setting_value': newPassword},
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      where: 'setting_key = ? OR `key` = ?',
+      whereArgs: [key, key],
+      limit: 1,
+    );
+
+    final data = {
+      'setting_key': key,
+      'setting_value': value,
+      'key': key,
+      'value': value,
+    };
+
+    if (rows.isEmpty) {
+      await db.insert('app_settings', data);
+    } else {
+      await db.update(
+        'app_settings',
+        data,
+        where: 'id = ?',
+        whereArgs: [rows.first['id']],
+      );
+    }
+  }
+
+  Future<String?> getAppSetting(String key) async {
+    final db = await database;
+
+    final rows = await db.query(
+      'app_settings',
+      where: 'setting_key = ? OR `key` = ?',
+      whereArgs: [key, key],
+      limit: 1,
+    );
+
+    if (rows.isEmpty) return null;
+
+    return (rows.first['setting_value'] ?? rows.first['value'])
+        ?.toString();
+  }
+
+  // BANK RECONCILIATION
+
+  Future<int> saveBankReconciliation({
+    required String bankAccountId,
+    required String statementDate,
+    required double statementBalance,
+    required double bookBalance,
+    String bankName = '',
+    double depositsInTransit = 0.0,
+    double outstandingChecks = 0.0,
+    double nsfAmount = 0.0,
+    double bankErrorIncrease = 0.0,
+    double bankErrorDecrease = 0.0,
+    double otherBankIncrease = 0.0,
+    double otherBankDecrease = 0.0,
+    String notes = '',
+  }) async {
+    final db = await database;
+
+    final adjustedBank =
+        statementBalance +
+        depositsInTransit -
+        outstandingChecks +
+        bankErrorIncrease -
+        bankErrorDecrease;
+
+    final adjustedBook =
+        bookBalance -
+        nsfAmount +
+        otherBankIncrease -
+        otherBankDecrease;
+
+    return db.insert('bank_reconciliations', {
+      'bank_account_id': bankAccountId,
+      'bank_name': bankName,
+      'statement_date': statementDate,
+      'statement_balance': statementBalance,
+      'book_balance': bookBalance,
+      'deposits_in_transit': depositsInTransit,
+      'outstanding_checks': outstandingChecks,
+      'nsf_amount': nsfAmount,
+      'bank_error_increase': bankErrorIncrease,
+      'bank_error_decrease': bankErrorDecrease,
+      'other_bank_increase': otherBankIncrease,
+      'other_bank_decrease': otherBankDecrease,
+      'adjusted_bank_balance': adjustedBank,
+      'adjusted_book_balance': adjustedBook,
+      'difference': adjustedBank - adjustedBook,
+      'notes': notes,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> getBankReconciliations({
+    String? bankAccountId,
+    String? fromDate,
+    String? toDate,
+  }) async {
+    final db = await database;
+
+    final where = <String>[];
+    final args = <Object?>[];
+
+    if (bankAccountId != null && bankAccountId.isNotEmpty) {
+      where.add('bank_account_id = ?');
+      args.add(bankAccountId);
+    }
+
+    if (fromDate != null && fromDate.isNotEmpty) {
+      where.add('statement_date >= ?');
+      args.add(fromDate);
+    }
+
+    if (toDate != null && toDate.isNotEmpty) {
+      where.add('statement_date <= ?');
+      args.add(toDate);
+    }
+
+    return db.query(
+      'bank_reconciliations',
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'statement_date DESC, id DESC',
     );
   }
 
-  /// የኢትዮጵያ የተሻሻለው የገቢ ግብር ማስያ (Amended Proclamation No. 1395/2025 - 2,000 ETB Exempt)
+  Future<int> deleteBankReconciliation(int id) async {
+    final db = await database;
+
+    return db.delete(
+      'bank_reconciliations',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  // ETHIOPIAN INCOME TAX CALCULATOR
+
   static double calculateEthiopianIncomeTax(double taxableIncome) {
     if (taxableIncome <= 2000) return 0.0;
-    if (taxableIncome <= 4000) return (taxableIncome * 0.15) - 300.0;
-    if (taxableIncome <= 7000) return (taxableIncome * 0.20) - 500.0;
-    if (taxableIncome <= 10000) return (taxableIncome * 0.25) - 850.0;
-    if (taxableIncome <= 14000) return (taxableIncome * 0.30) - 1350.0;
+    if (taxableIncome <= 4000) {
+      return (taxableIncome * 0.15) - 300.0;
+    }
+    if (taxableIncome <= 7000) {
+      return (taxableIncome * 0.20) - 500.0;
+    }
+    if (taxableIncome <= 10000) {
+      return (taxableIncome * 0.25) - 850.0;
+    }
+    if (taxableIncome <= 14000) {
+      return (taxableIncome * 0.30) - 1350.0;
+    }
+
     return (taxableIncome * 0.35) - 2050.0;
   }
 }
-
