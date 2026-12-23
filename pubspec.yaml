@@ -16,8 +16,9 @@ dependencies:
   file_picker: any
   share_plus: any
   path_provider: any
-   pdf: ^3.11.1
-  printing: ^5.13.4
+  pdf: any
+  printing: any
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -25,5 +26,4 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-
   
