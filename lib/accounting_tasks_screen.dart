@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 import 'database_helper.dart';
 
-/// ethiopian_tax_audit_vat_system
+/// AF Accounting - Accounting Work Centre
 class AccountingTasksScreen extends StatefulWidget {
   const AccountingTasksScreen({super.key});
 
