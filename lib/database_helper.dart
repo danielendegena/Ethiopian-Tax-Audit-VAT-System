@@ -12,7 +12,7 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB('ethiopian_tax_audit_v4.db');
+    _database = await _initDB('ethiopian_tax_audit_v5.db');
     return _database!;
   }
 
@@ -33,17 +33,21 @@ class DatabaseHelper {
   }
 
   Future<void> _createDB(Database db, int version) async {
-    // 1. Company Profile
+        // 1. Company Profile (Flexible columns - No NOT NULL crash)
     await db.execute('''
       CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        tin TEXT NOT NULL,
+        name TEXT,
+        tin TEXT,
         vat_number TEXT,
-        tax_category TEXT NOT NULL,
-        entity_type TEXT NOT NULL,
+        tax_category TEXT DEFAULT 'Category A',
+        entity_type TEXT DEFAULT 'Sole Proprietorship',
+        legal_form TEXT,
+        business_type TEXT,
         address TEXT,
         phone TEXT,
+        email TEXT,
+        vat_registered INTEGER DEFAULT 1,
         fiscal_year_start TEXT
       )
     ''');
