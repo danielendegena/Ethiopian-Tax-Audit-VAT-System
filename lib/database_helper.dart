@@ -12,7 +12,7 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB('ethiopian_tax_audit_v3.db');
+    _database = await _initDB('ethiopian_tax_audit_v4.db');
     return _database!;
   }
 
@@ -33,7 +33,7 @@ class DatabaseHelper {
   }
 
   Future<void> _createDB(Database db, int version) async {
-    // 1. Company Profile Table (Category A & B, Entity Type, Address)
+    // 1. Company Profile
     await db.execute('''
       CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,32 +57,61 @@ class DatabaseHelper {
       )
     ''');
 
-    // 3. Chart of Accounts (IFRS & Ethiopian Tax Compatible)
+    // 3. Chart of Accounts (Supports both account_id/account_name AND code/name)
     await db.execute('''
       CREATE TABLE chart_of_accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        code TEXT UNIQUE NOT NULL,
-        name TEXT NOT NULL,
+        account_id TEXT UNIQUE NOT NULL,
+        account_name TEXT NOT NULL,
+        code TEXT,
+        name TEXT,
         type TEXT NOT NULL,
         category TEXT,
         balance REAL DEFAULT 0.0
       )
     ''');
 
-    // 4. Journal Entries (Double-Entry General Ledger)
+    // 4. Journal Entries (Supports postJournalLine & General Ledger)
     await db.execute('''
       CREATE TABLE journal_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         date TEXT NOT NULL,
         reference TEXT,
-        account_code TEXT NOT NULL,
+        reference_no TEXT,
+        fs_no TEXT,
+        account_id TEXT,
+        account_code TEXT,
+        account_name TEXT,
         description TEXT,
         debit REAL DEFAULT 0.0,
-        credit REAL DEFAULT 0.0
+        credit REAL DEFAULT 0.0,
+        source_type TEXT DEFAULT 'General'
       )
     ''');
 
-    // 5. Parties (Customers & Vendors with 3% / 30% WHT tracking)
+    // 5. Source Documents (10+ Years Tax Archive)
+    await db.execute('''
+      CREATE TABLE source_documents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        doc_date TEXT NOT NULL,
+        doc_type TEXT NOT NULL,
+        fs_no TEXT,
+        reference_no TEXT,
+        party_name TEXT,
+        party_tin TEXT,
+        description TEXT,
+        has_vat INTEGER DEFAULT 0,
+        base_amount REAL DEFAULT 0.0,
+        vat_amount REAL DEFAULT 0.0,
+        wht_amount REAL DEFAULT 0.0,
+        net_amount REAL DEFAULT 0.0,
+        paid_amount REAL DEFAULT 0.0,
+        balance_due REAL DEFAULT 0.0,
+        payment_method TEXT DEFAULT 'Cash'
+      )
+    ''');
+
+    // 6. Parties (Customers & Vendors with 3% / 30% WHT)
     await db.execute('''
       CREATE TABLE parties (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,7 +126,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 6. Inventory Items
+    // 7. Inventory
     await db.execute('''
       CREATE TABLE inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -111,7 +140,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 7. Employees (Ethiopian Income Tax & 7%/11% Pension)
+    // 8. Employees
     await db.execute('''
       CREATE TABLE employees (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -125,7 +154,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 8. Fixed Assets (Ethiopian Tax Law Rates: 25%, 20%, 15%, 10%, 5%, 0%)
+    // 9. Fixed Assets (Ethiopian Tax Law Rates: 25%, 20%, 15%, 10%, 5%, 0%)
     await db.execute('''
       CREATE TABLE fixed_assets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -139,7 +168,8 @@ class DatabaseHelper {
         accum_dep_account TEXT DEFAULT '1590'
       )
     ''');
-        // 9. Sales & Purchase Transactions (VAT 15%/0%/Exempt, WHT 3%/30%, Credit/Cash)
+
+    // 10. Transactions (Sales & Purchases)
     await db.execute('''
       CREATE TABLE transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -163,7 +193,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 10. Payroll Runs (Monthly Payroll Register, Overtime, Income Tax, 7%/11% Pension)
+    // 11. Payroll Runs
     await db.execute('''
       CREATE TABLE payroll_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -186,62 +216,130 @@ class DatabaseHelper {
       )
     ''');
 
-    // Default Security Password (1234)
     await db.insert('app_settings', {
       'setting_key': 'app_password',
       'setting_value': '1234',
     });
 
-    // Seed Default Ethiopian IFRS Chart of Accounts
     await _seedDefaultAccounts(db);
   }
-
-  Future<void> _seedDefaultAccounts(Database db) async {
+    Future<void> _seedDefaultAccounts(Database db) async {
     final defaultAccounts = [
-      // Assets (1000 - 1999)
-      {'code': '1010', 'name': 'Cash on Hand (ጥሬ ገንዘብ)', 'type': 'Asset', 'category': 'Current Asset'},
-      {'code': '1020', 'name': 'Cash at Bank - CBE / Commercial Banks', 'type': 'Asset', 'category': 'Current Asset'},
-      {'code': '1100', 'name': 'Accounts Receivable (የሚሰበሰብ ሂሳብ)', 'type': 'Asset', 'category': 'Current Asset'},
-      {'code': '1200', 'name': 'Inventory / Merchandise Stock', 'type': 'Asset', 'category': 'Current Asset'},
-      {'code': '1300', 'name': 'VAT Receivable (Input VAT)', 'type': 'Asset', 'category': 'Current Asset'},
-      {'code': '1310', 'name': 'Withholding Tax Receivable (3% Prepaid Tax)', 'type': 'Asset', 'category': 'Current Asset'},
-      {'code': '1500', 'name': 'Property, Plant & Equipment (ቋሚ ንብረቶች)', 'type': 'Asset', 'category': 'Non-Current Asset'},
-      {'code': '1590', 'name': 'Accumulated Depreciation (የተጠራቀመ እርጅና)', 'type': 'Asset', 'category': 'Non-Current Asset'},
-
-      // Liabilities (2000 - 2999)
-      {'code': '2010', 'name': 'Accounts Payable (የሚከፈል ሂሳብ)', 'type': 'Liability', 'category': 'Current Liability'},
-      {'code': '2100', 'name': 'VAT Payable (Output VAT)', 'type': 'Liability', 'category': 'Current Liability'},
-      {'code': '2110', 'name': 'Withholding Tax Payable (3% / 30% WHT)', 'type': 'Liability', 'category': 'Current Liability'},
-      {'code': '2200', 'name': 'Employee Income Tax Payable (PAYE)', 'type': 'Liability', 'category': 'Current Liability'},
-      {'code': '2210', 'name': 'Pension Payable (7% + 11% = 18%)', 'type': 'Liability', 'category': 'Current Liability'},
-      {'code': '2500', 'name': 'Long-Term Bank Loan (የረጅም ጊዜ ብድር)', 'type': 'Liability', 'category': 'Non-Current Liability'},
-
-      // Equity (3000 - 3999)
-      {'code': '3010', 'name': 'Owner Capital / Share Capital (መነሻ ካፒታል)', 'type': 'Equity', 'category': 'Equity'},
-      {'code': '3020', 'name': 'Retained Earnings (ያልተከፋፈለ ትርፍ)', 'type': 'Equity', 'category': 'Equity'},
-
-      // Revenue (4000 - 4999)
-      {'code': '4010', 'name': 'Sales Revenue - Standard 15% VAT', 'type': 'Revenue', 'category': 'Operating Revenue'},
-      {'code': '4020', 'name': 'Sales Revenue - Zero-Rated / Export (0%)', 'type': 'Revenue', 'category': 'Operating Revenue'},
-      {'code': '4030', 'name': 'Sales Revenue - VAT Exempt', 'type': 'Revenue', 'category': 'Operating Revenue'},
-      {'code': '4040', 'name': 'Service Income (የአገልግሎት ገቢ)', 'type': 'Revenue', 'category': 'Operating Revenue'},
-
-      // Expenses (5000 - 6999)
-      {'code': '5010', 'name': 'Cost of Goods Sold (COGS)', 'type': 'Expense', 'category': 'Direct Cost'},
-      {'code': '6010', 'name': 'Salaries & Wages Expense (የደመወዝ ወጪ)', 'type': 'Expense', 'category': 'Operating Expense'},
-      {'code': '6020', 'name': 'Employer Pension Contribution (11%)', 'type': 'Expense', 'category': 'Operating Expense'},
-      {'code': '6100', 'name': 'Office Rent Expense (የቢሮ ኪራይ)', 'type': 'Expense', 'category': 'Operating Expense'},
-      {'code': '6200', 'name': 'Utilities, Telecom & Internet', 'type': 'Expense', 'category': 'Operating Expense'},
-      {'code': '6300', 'name': 'Depreciation Expense (የእርጅና ቅናሽ ወጪ)', 'type': 'Expense', 'category': 'Operating Expense'},
+      {'account_id': '1010', 'account_name': 'Cash on Hand (ጥሬ ገንዘብ)', 'type': 'Asset', 'category': 'Current Asset'},
+      {'account_id': '1020', 'account_name': 'Cash at Bank - CBE / Commercial Banks', 'type': 'Asset', 'category': 'Current Asset'},
+      {'account_id': '1100', 'account_name': 'Accounts Receivable (የሚሰበሰብ ሂሳብ)', 'type': 'Asset', 'category': 'Current Asset'},
+      {'account_id': '1200', 'account_name': 'Inventory / Merchandise Stock', 'type': 'Asset', 'category': 'Current Asset'},
+      {'account_id': '1300', 'account_name': 'VAT Receivable (Input VAT)', 'type': 'Asset', 'category': 'Current Asset'},
+      {'account_id': '1310', 'account_name': 'Withholding Tax Receivable (3% Prepaid Tax)', 'type': 'Asset', 'category': 'Current Asset'},
+      {'account_id': '1500', 'account_name': 'Property, Plant & Equipment (ቋሚ ንብረቶች)', 'type': 'Asset', 'category': 'Non-Current Asset'},
+      {'account_id': '1590', 'account_name': 'Accumulated Depreciation (የተጠራቀመ እርጅና)', 'type': 'Asset', 'category': 'Non-Current Asset'},
+      {'account_id': '2010', 'account_name': 'Accounts Payable (የሚከፈል ሂሳብ)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'account_id': '2100', 'account_name': 'VAT Payable (Output VAT)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'account_id': '2110', 'account_name': 'Withholding Tax Payable (3% / 30% WHT)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'account_id': '2200', 'account_name': 'Employee Income Tax Payable (PAYE)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'account_id': '2210', 'account_name': 'Pension Payable (7% + 11% = 18%)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'account_id': '2500', 'account_name': 'Long-Term Bank Loan (የረጅም ጊዜ ብድር)', 'type': 'Liability', 'category': 'Non-Current Liability'},
+      {'account_id': '3010', 'account_name': 'Owner Capital / Share Capital (መነሻ ካፒታል)', 'type': 'Equity', 'category': 'Equity'},
+      {'account_id': '3020', 'account_name': 'Retained Earnings (ያልተከፋፈለ ትርፍ)', 'type': 'Equity', 'category': 'Equity'},
+      {'account_id': '4010', 'account_name': 'Sales Revenue - Standard 15% VAT', 'type': 'Revenue', 'category': 'Operating Revenue'},
+      {'account_id': '4020', 'account_name': 'Sales Revenue - Zero-Rated / Export (0%)', 'type': 'Revenue', 'category': 'Operating Revenue'},
+      {'account_id': '4030', 'account_name': 'Sales Revenue - VAT Exempt', 'type': 'Revenue', 'category': 'Operating Revenue'},
+      {'account_id': '4040', 'account_name': 'Service Income (የአገልግሎት ገቢ)', 'type': 'Revenue', 'category': 'Operating Revenue'},
+      {'account_id': '5010', 'account_name': 'Cost of Goods Sold (COGS)', 'type': 'Expense', 'category': 'Direct Cost'},
+      {'account_id': '6010', 'account_name': 'Salaries & Wages Expense (የደመወዝ ወጪ)', 'type': 'Expense', 'category': 'Operating Expense'},
+      {'account_id': '6020', 'account_name': 'Employer Pension Contribution (11%)', 'type': 'Expense', 'category': 'Operating Expense'},
+      {'account_id': '6100', 'account_name': 'Office Rent Expense (የቢሮ ኪራይ)', 'type': 'Expense', 'category': 'Operating Expense'},
+      {'account_id': '6200', 'account_name': 'Utilities, Telecom & Internet', 'type': 'Expense', 'category': 'Operating Expense'},
+      {'account_id': '6300', 'account_name': 'Depreciation Expense (የእርጅና ቅናሽ ወጪ)', 'type': 'Expense', 'category': 'Operating Expense'},
     ];
 
     for (final acc in defaultAccounts) {
-      await db.insert('chart_of_accounts', acc,
-          conflictAlgorithm: ConflictAlgorithm.ignore);
+      await db.insert(
+        'chart_of_accounts',
+        {
+          'account_id': acc['account_id'],
+          'account_name': acc['account_name'],
+          'code': acc['account_id'],
+          'name': acc['account_name'],
+          'type': acc['type'],
+          'category': acc['category'],
+          'balance': 0.0,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
     }
   }
-    // ===========================================================================
-  // HELPER METHODS: COMPANY, SECURITY & ETHIOPIAN AMENDED TAX CALCULATORS
+
+  // ===========================================================================
+  // JOURNAL POSTING & 10-YEAR SOURCE DOCUMENT ARCHIVING
+  // ===========================================================================
+
+  Future<void> postJournalLine({
+    required String date,
+    String referenceNo = '',
+    String fsNo = '',
+    required String accountId,
+    String accountName = '',
+    required String description,
+    double debit = 0.0,
+    double credit = 0.0,
+    String sourceType = 'General',
+  }) async {
+    final db = await database;
+    await db.insert('journal_entries', {
+      'date': date,
+      'reference': referenceNo,
+      'reference_no': referenceNo,
+      'fs_no': fsNo,
+      'account_id': accountId,
+      'account_code': accountId,
+      'account_name': accountName,
+      'description': description,
+      'debit': debit,
+      'credit': credit,
+      'source_type': sourceType,
+    });
+  }
+
+  Future<void> saveSourceDocument({
+    required String docDate,
+    required String docType,
+    String fsNo = '',
+    String referenceNo = '',
+    String partyName = '',
+    String partyTin = '',
+    String description = '',
+    bool hasVat = false,
+    double baseAmount = 0.0,
+    double vatAmount = 0.0,
+    double whtAmount = 0.0,
+    double netAmount = 0.0,
+    double paidAmount = 0.0,
+    double balanceDue = 0.0,
+    String paymentMethod = 'Cash',
+  }) async {
+    final db = await database;
+    await db.insert('source_documents', {
+      'doc_date': docDate,
+      'doc_type': docType,
+      'fs_no': fsNo,
+      'reference_no': referenceNo,
+      'party_name': partyName,
+      'party_tin': partyTin,
+      'description': description,
+      'has_vat': hasVat ? 1 : 0,
+      'base_amount': baseAmount,
+      'vat_amount': vatAmount,
+      'wht_amount': whtAmount,
+      'net_amount': netAmount,
+      'paid_amount': paidAmount,
+      'balance_due': balanceDue,
+      'payment_method': paymentMethod,
+    });
+  }
+
+  // ===========================================================================
+  // COMPANY PROFILE, PASSWORD & ETHIOPIAN AMENDED TAX CALCULATOR
   // ===========================================================================
 
   Future<Map<String, dynamic>?> getCompanyProfile() async {
@@ -279,8 +377,7 @@ class DatabaseHelper {
     );
   }
 
-  /// የኢትዮጵያ የተሻሻለው የገቢ ግብር ማስያ (Amended Proclamation No. 1395/2025)
-  /// 0-2,000 (0%) | 2,001-4,000 (15%) | 4,001-7,000 (20%) | 7,001-10,000 (25%) | 10,001-14,000 (30%) | >14,000 (35%)
+  /// የኢትዮጵያ የተሻሻለው የገቢ ግብር ማስያ (Amended Proclamation No. 1395/2025 - 2,000 ETB Exempt)
   static double calculateEthiopianIncomeTax(double taxableIncome) {
     if (taxableIncome <= 2000) return 0.0;
     if (taxableIncome <= 4000) return (taxableIncome * 0.15) - 300.0;
@@ -289,37 +386,5 @@ class DatabaseHelper {
     if (taxableIncome <= 14000) return (taxableIncome * 0.30) - 1350.0;
     return (taxableIncome * 0.35) - 2050.0;
   }
-
-  /// የDouble-Entry Journal መመዝገቢያ እና የሂሳብ ሚዛን ማዘመኛ
-  Future<void> postJournalPair({
-    required String date,
-    required String reference,
-    required String debitAccount,
-    required String creditAccount,
-    required double amount,
-    required String description,
-  }) async {
-    if (amount <= 0) return;
-    final db = await database;
-    await db.transaction((txn) async {
-      await txn.insert('journal_entries', {
-        'date': date,
-        'reference': reference,
-        'account_code': debitAccount,
-        'description': description,
-        'debit': amount,
-        'credit': 0.0,
-      });
-      await txn.insert('journal_entries', {
-        'date': date,
-        'reference': reference,
-        'account_code': creditAccount,
-        'description': description,
-        'debit': 0.0,
-        'credit': amount,
-      });
-    });
-  }
 }
 
-    
