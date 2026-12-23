@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:printing/printing.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
 import 'database_helper.dart';
 
+/// Accounting task centre for the AF Accounting application.
+/// Uses the existing chart_of_accounts and journal_entries tables.
 class AccountingTasksScreen extends StatefulWidget {
   const AccountingTasksScreen({super.key});
 
@@ -11,648 +10,262 @@ class AccountingTasksScreen extends StatefulWidget {
   State<AccountingTasksScreen> createState() => _AccountingTasksScreenState();
 }
 
-class _AccountingTasksScreenState extends State<AccountingTasksScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-  final DatabaseHelper _dbHelper = DatabaseHelper.instance;
-
-  List<Map<String, dynamic>> _docs = [];
-  List<Map<String, dynamic>> _journals = [];
+class _AccountingTasksScreenState extends State<AccountingTasksScreen> {
+  bool _loading = true;
   List<Map<String, dynamic>> _accounts = [];
-  Map<String, dynamic>? _company;
-
-  final TextEditingController _searchCtrl = TextEditingController();
-  String _selectedDateFilter = '';
+  List<Map<String, dynamic>> _recentEntries = [];
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
     _loadData();
   }
 
   Future<void> _loadData() async {
-    final db = await _dbHelper.database;
-    final comp = await db.query('company', limit: 1);
-    final docsList = await db.query(
-      'source_documents',
-      orderBy: 'doc_date DESC, id DESC',
-    );
-    final jeList = await db.query(
-      'journal_entries',
-      orderBy: 'date DESC, id ASC',
-    );
-    final accList = await db.query(
-      'chart_of_accounts',
-      orderBy: 'account_id ASC',
-    );
-
-    setState(() {
-      _company = comp.isNotEmpty ? comp.first : null;
-      _docs = docsList;
-      _journals = jeList;
-      _accounts = accList;
-    });
-  }
-
-  Future<void> _printSourceDocument(Map<String, dynamic> doc) async {
-    final pdf = pw.Document();
-    final compName = _company?['name']?.toString() ?? 'Company Name';
-
-    pdf.addPage(
-      pw.Page(
-        pageFormat: PdfPageFormat.a4,
-        build: (pw.Context ctx) {
-          return pw.Container(
-            padding: const pw.EdgeInsets.all(24),
-            decoration: pw.BoxDecoration(
-              border: pw.Border.all(width: 1.5),
-            ),
-            child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Center(
-                  child: pw.Text(
-                    compName.toUpperCase(),
-                    style: pw.TextStyle(
-                        fontSize: 18, fontWeight: pw.FontWeight.bold),
-                  ),
-                ),
-                pw.Center(
-                  child: pw.Text(
-                    doc['doc_type']?.toString().toUpperCase() ??
-                        'SOURCE VOUCHER',
-                    style: pw.TextStyle(
-                        fontSize: 14, fontWeight: pw.FontWeight.bold),
-                  ),
-                ),
-                pw.SizedBox(height: 12),
-                pw.Divider(),
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('FS / Voucher No: ${doc['fs_no'] ?? ''}'),
-                    pw.Text('Date: ${doc['doc_date'] ?? ''}'),
-                  ],
-                ),
-                pw.SizedBox(height: 6),
-                pw.Text('Party / Name: ${doc['party_name'] ?? ''}'),
-                if ((doc['party_tin']?.toString() ?? '').isNotEmpty)
-                  pw.Text('Party TIN: ${doc['party_tin']}'),
-                pw.Text('Payment Mode: ${doc['payment_method'] ?? ''}'),
-                pw.SizedBox(height: 12),
-                pw.TableHelper.fromTextArray(
-                  headers: ['Description', 'Amount (ETB)'],
-                  data: [
-                    [
-                      doc['description']?.toString() ?? 'Transaction',
-                      (doc['base_amount'] as num).toStringAsFixed(2),
-                    ],
-                    if (((doc['vat_amount'] as num?) ?? 0) > 0)
-                      [
-                        'VAT (15%)',
-                        (doc['vat_amount'] as num).toStringAsFixed(2),
-                      ],
-                    if (((doc['wht_amount'] as num?) ?? 0) > 0)
-                      [
-                        'Less: WHT / Tax Deducted',
-                        '- ${(doc['wht_amount'] as num).toStringAsFixed(2)}',
-                      ],
-                    [
-                      'Total Net Amount',
-                      (doc['net_amount'] as num).toStringAsFixed(2),
-                    ],
-                    [
-                      'Paid / Received Amount',
-                      (doc['paid_amount'] as num).toStringAsFixed(2),
-                    ],
-                    [
-                      'Remaining Balance Due',
-                      (doc['balance_due'] as num).toStringAsFixed(2),
-                    ],
-                  ],
-                ),
-                pw.Spacer(),
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('Prepared By: _______________'),
-                    pw.Text('Approved By: _______________'),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-
-    await Printing.layoutPdf(onLayout: (format) async => pdf.save());
-  }
-    Future<void> _settleRemainingBalance(Map<String, dynamic> doc) async {
-    final double due = (doc['balance_due'] as num?)?.toDouble() ?? 0.0;
-    if (due <= 0) return;
-
-    final payCtrl = TextEditingController(text: due.toStringAsFixed(2));
-    final dateCtrl = TextEditingController(
-        text: DateTime.now().toIso8601String().split('T').first);
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Settle Balance: ${doc['fs_no']}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Remaining Balance: ETB ${due.toStringAsFixed(2)}'),
-            const SizedBox(height: 10),
-            TextField(
-              controller: dateCtrl,
-              decoration: const InputDecoration(
-                  labelText: 'Settlement Date', border: OutlineInputBorder()),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: payCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                  labelText: 'Amount Paid / Received Now',
-                  border: OutlineInputBorder()),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              final amt = double.tryParse(payCtrl.text) ?? 0.0;
-              if (amt <= 0) return;
-              final db = await _dbHelper.database;
-              final newPaid = ((doc['paid_amount'] as num).toDouble()) + amt;
-              final newDue = (due - amt) < 0 ? 0.0 : (due - amt);
-              final isSale = doc['doc_type'].toString().contains('Sales');
-              final newRef =
-                  'SET-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-
-              await db.update(
-                'source_documents',
-                {'paid_amount': newPaid, 'balance_due': newDue},
-                where: 'id = ?',
-                whereArgs: [doc['id']],
-              );
-
-              await _dbHelper.saveSourceDocument(
-                docDate: dateCtrl.text.trim(),
-                docType: isSale
-                    ? 'Cash Receipt Voucher (A/R Collection)'
-                    : 'Payment Voucher (A/P Settlement)',
-                fsNo: newRef,
-                referenceNo: doc['fs_no']?.toString() ?? '',
-                partyName: doc['party_name']?.toString() ?? '',
-                partyTin: doc['party_tin']?.toString() ?? '',
-                description: 'Balance Settlement for ${doc['fs_no']}',
-                hasVat: false,
-                baseAmount: amt,
-                vatAmount: 0,
-                whtAmount: 0,
-                netAmount: amt,
-                paidAmount: amt,
-                balanceDue: newDue,
-                paymentMethod: 'Cash / Bank',
-              );
-
-              if (isSale) {
-                await _dbHelper.postJournalLine(
-                  date: dateCtrl.text.trim(),
-                  referenceNo: newRef,
-                  fsNo: doc['fs_no']?.toString() ?? '',
-                  accountId: '1000',
-                  accountName: 'Cash on Hand',
-                  description: 'A/R Collection - ${doc['fs_no']}',
-                  debit: amt,
-                  credit: 0,
-                  sourceType: 'Receipt',
-                );
-                await _dbHelper.postJournalLine(
-                  date: dateCtrl.text.trim(),
-                  referenceNo: newRef,
-                  fsNo: doc['fs_no']?.toString() ?? '',
-                  accountId: '1100',
-                  accountName: 'Accounts Receivable',
-                  description: 'A/R Cleared - ${doc['fs_no']}',
-                  debit: 0,
-                  credit: amt,
-                  sourceType: 'Receipt',
-                );
-              } else {
-                await _dbHelper.postJournalLine(
-                  date: dateCtrl.text.trim(),
-                  referenceNo: newRef,
-                  fsNo: doc['fs_no']?.toString() ?? '',
-                  accountId: '2000',
-                  accountName: 'Accounts Payable',
-                  description: 'A/P Paid - ${doc['fs_no']}',
-                  debit: amt,
-                  credit: 0,
-                  sourceType: 'Payment',
-                );
-                await _dbHelper.postJournalLine(
-                  date: dateCtrl.text.trim(),
-                  referenceNo: newRef,
-                  fsNo: doc['fs_no']?.toString() ?? '',
-                  accountId: '1000',
-                  accountName: 'Cash on Hand',
-                  description: 'Cash Paid for A/P - ${doc['fs_no']}',
-                  debit: 0,
-                  credit: amt,
-                  sourceType: 'Payment',
-                );
-              }
-
-              await _loadData();
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Post Settlement'),
-          ),
-        ],
-      ),
-    );
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final accounts = await db.query('chart_of_accounts', orderBy: 'account_id ASC');
+      final entries = await db.query('journal_entries', orderBy: 'date DESC, id DESC', limit: 10);
+      if (!mounted) return;
+      setState(() {
+        _accounts = accounts;
+        _recentEntries = entries;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      _message('Could not load accounting data: $e');
     }
-    void _showManualJournalDialog() {
-    final dateCtrl = TextEditingController(
-        text: DateTime.now().toIso8601String().split('T').first);
-    final refCtrl = TextEditingController(
-        text: 'JV-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}');
-    final descCtrl = TextEditingController();
-    final amtCtrl = TextEditingController();
+  }
 
-    String debitAcc =
-        _accounts.isNotEmpty ? _accounts.first['account_id'].toString() : '1000';
-    String creditAcc =
-        _accounts.length > 1 ? _accounts[1]['account_id'].toString() : '3000';
+  void _message(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
 
-    showDialog(
+  String _accountLabel(Map<String, dynamic> account) {
+    final code = (account['account_id'] ?? account['code'] ?? '').toString();
+    final name = (account['account_name'] ?? account['name'] ?? '').toString();
+    return '$code - $name';
+  }
+
+  Future<void> _newJournalEntry() async {
+    if (_accounts.length < 2) {
+      _message('At least two accounts are required. Add accounts first.');
+      return;
+    }
+
+    final formKey = GlobalKey<FormState>();
+    final date = TextEditingController(text: DateTime.now().toIso8601String().substring(0, 10));
+    final reference = TextEditingController();
+    final description = TextEditingController();
+    final amount = TextEditingController();
+    String? debitId = _accounts.first['account_id']?.toString();
+    String? creditId = _accounts[1]['account_id']?.toString();
+    bool saving = false;
+
+    await showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
           title: const Text('New General Journal Entry'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: dateCtrl,
-                  decoration: const InputDecoration(
-                      labelText: 'Date (YYYY-MM-DD)',
-                      border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: refCtrl,
-                  decoration: const InputDecoration(
-                      labelText: 'Journal / FS No.',
-                      border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: debitAcc,
-                  decoration: const InputDecoration(
-                      labelText: 'Debit Account', border: OutlineInputBorder()),
-                  items: _accounts
-                      .map((a) => DropdownMenuItem(
-                            value: a['account_id'].toString(),
-                            child:
-                                Text('${a['account_id']} - ${a['account_name']}'),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setS(() => debitAcc = v!),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: creditAcc,
-                  decoration: const InputDecoration(
-                      labelText: 'Credit Account',
-                      border: OutlineInputBorder()),
-                  items: _accounts
-                      .map((a) => DropdownMenuItem(
-                            value: a['account_id'].toString(),
-                            child:
-                                Text('${a['account_id']} - ${a['account_name']}'),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setS(() => creditAcc = v!),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: amtCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                      labelText: 'Amount (ETB)', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: descCtrl,
-                  decoration: const InputDecoration(
-                      labelText: 'Narration / Description',
-                      border: OutlineInputBorder()),
-                ),
-              ],
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  TextFormField(controller: date, decoration: const InputDecoration(labelText: 'Date (YYYY-MM-DD)', border: OutlineInputBorder()), validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter date' : null),
+                  const SizedBox(height: 10),
+                  TextFormField(controller: reference, decoration: const InputDecoration(labelText: 'Reference No. (optional)', border: OutlineInputBorder())),
+                  const SizedBox(height: 10),
+                  TextFormField(controller: description, decoration: const InputDecoration(labelText: 'Description', border: OutlineInputBorder()), validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter description' : null),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: debitId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Debit Account', border: OutlineInputBorder()),
+                    items: _accounts.map((a) {
+                      final id = (a['account_id'] ?? a['code']).toString();
+                      return DropdownMenuItem(value: id, child: Text(_accountLabel(a), overflow: TextOverflow.ellipsis));
+                    }).toList(),
+                    onChanged: (v) => setDialogState(() => debitId = v),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: creditId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Credit Account', border: OutlineInputBorder()),
+                    items: _accounts.map((a) {
+                      final id = (a['account_id'] ?? a['code']).toString();}).toList(),
+                    onChanged: (v) => setDialogState(() => creditId = v),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: amount,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Amount (ETB)', border: OutlineInputBorder()),
+                    validator: (v) {
+                      final n = double.tryParse((v ?? '').trim());
+                      return n == null || n <= 0 ? 'Enter an amount greater than zero' : null;
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  const Text('Two equal journal lines will be saved: one debit and one credit.', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                ]),
+              ),
             ),
           ),
           actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                final amt = double.tryParse(amtCtrl.text) ?? 0.0;
-                if (amt <= 0) return;
-
-                final dObj = _accounts
-                    .firstWhere((a) => a['account_id'].toString() == debitAcc);
-                final cObj = _accounts
-                    .firstWhere((a) => a['account_id'].toString() == creditAcc);
-                final dateStr = dateCtrl.text.trim();
-                final refStr = refCtrl.text.trim();
-                final descStr = descCtrl.text.trim().isEmpty
-                    ? 'Manual Journal Entry'
-                    : descCtrl.text.trim();
-
-                await _dbHelper.postJournalLine(
-                  date: dateStr,
-                  referenceNo: refStr,
-                  fsNo: refStr,
-                  accountId: debitAcc,
-                  accountName: dObj['account_name'].toString(),
-                  description: descStr,
-                  debit: amt,
-                  credit: 0,
-                  sourceType: 'Journal',
-                );
-                await _dbHelper.postJournalLine(
-                  date: dateStr,
-                  referenceNo: refStr,
-                  fsNo: refStr,
-                  accountId: creditAcc,
-                  accountName: cObj['account_name'].toString(),
-                  description: descStr,
-                  debit: 0,
-                  credit: amt,
-                  sourceType: 'Journal',
-                );
-                await _dbHelper.saveSourceDocument(
-                  docDate: dateStr,
-                  docType: 'General Journal Voucher',
-                  fsNo: refStr,
-                  referenceNo: refStr,
-                  partyName: 'Internal Journal',
-                  partyTin: '',
-                  description: descStr,
-                  hasVat: false,
-                  baseAmount: amt,
-                  vatAmount: 0,
-                  whtAmount: 0,
-                  netAmount: amt,
-                  paidAmount: amt,
-                  balanceDue: 0,
-                  paymentMethod: 'Journal',
-                );
-
-                await _loadData();
-                if (ctx.mounted) Navigator.pop(ctx);
+            TextButton(onPressed: saving ? null : () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: saving ? null : () async {
+                if (!formKey.currentState!.validate()) return;
+                if (debitId == creditId) {
+                  _message('Debit and credit accounts must be different.');
+                  return;
+                }
+                final value = double.parse(amount.text.trim());
+                final debitAccount = _accounts.firstWhere((a) => (a['account_id'] ?? a['code']).toString() == debitId);
+                final creditAccount = _accounts.firstWhere((a) => (a['account_id'] ?? a['code']).toString() == creditId);
+                setDialogState(() => saving = true);
+                try {
+                  await DatabaseHelper.instance.postJournalLine(
+                    date: date.text.trim(), referenceNo: reference.text.trim(),
+                    accountId: debitId!, accountName: (debitAccount['account_name'] ?? debitAccount['name'] ?? '').toString(),
+                    description: description.text.trim(), debit: value, sourceType: 'General Journal',
+                  );
+                  await DatabaseHelper.instance.postJournalLine(
+                    date: date.text.trim(), referenceNo: reference.text.trim(),
+                    accountId: creditId!, accountName: (creditAccount['account_name'] ?? creditAccount['name'] ?? '').toString(),
+                    description: description.text.trim(), credit: value, sourceType: 'General Journal',
+                  );
+                  if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  await _loadData();
+                  _message('Journal entry saved successfully.');
+                } catch (e) {
+                  setDialogState(() => saving = false);
+                  _message('Could not save journal entry: $e');
+                }
               },
-              child: const Text('Post Journal'),
+              child: saving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Save Entry'),
             ),
           ],
         ),
       ),
     );
-    }
-    @override
-  Widget build(BuildContext context) {
-    final query = _searchCtrl.text.trim().toLowerCase();
-    final filteredDocs = _docs.where((d) {
-      final matchText = query.isEmpty ||
-          (d['fs_no']?.toString().toLowerCase().contains(query) ?? false) ||
-          (d['party_name']?.toString().toLowerCase().contains(query) ?? false) ||
-          (d['doc_type']?.toString().toLowerCase().contains(query) ?? false);
-      final matchDate = _selectedDateFilter.isEmpty ||
-          (d['doc_date']?.toString().startsWith(_selectedDateFilter) ?? false);
-      return matchText && matchDate;
-    }).toList();
+    date.dispose();
+    reference.dispose();
+    description.dispose();
+    amount.dispose();
+  }
 
-    final Map<String, List<Map<String, dynamic>>> groupedByDate = {};
-    for (var d in filteredDocs) {
-      final dt = d['doc_date']?.toString() ?? 'Unknown Date';
-      groupedByDate.putIfAbsent(dt, () => []).add(d);
+  Future<void> _showTrialBalance() async {
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.rawQuery('''
+        SELECT j.account_id AS account_id,
+          COALESCE(MAX(NULLIF(j.account_name, '')), MAX(c.account_name), '') AS account_name,
+          SUM(COALESCE(j.debit, 0)) AS total_debit,
+          SUM(COALESCE(j.credit, 0)) AS total_credit
+        FROM journal_entries j
+        LEFT JOIN chart_of_accounts c ON c.account_id = j.account_id
+        GROUP BY j.account_id ORDER BY j.account_id
+      ''');
+      double drTotal = 0, crTotal = 0;
+      for (final r in rows) {
+        drTotal += (r['total_debit'] as num?)?.toDouble() ?? 0;
+        crTotal += (r['total_credit'] as num?)?.toDouble() ?? 0;
+      }
+      if (!mounted) return;
+      showDialog<void>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Trial Balance 鈥� All Posted Entries'),
+        content: SizedBox(width: 520, child: rows.isEmpty
+          ? const Text('No journal entries have been posted yet.')
+          : SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              SingleChildScrollView(scrollDirection: Axis.horizontal, child: DataTable(
+                columns: const [DataColumn(label: Text('Account')), DataColumn(label: Text('Debit'), numeric: true), DataColumn(label: Text('Credit'), numeric: true)],
+                rows: rows.map((r) {
+                  final code = (r['account_id'] ?? '').toString();
+                  final name = (r['account_name'] ?? '').toString();
+                  final dr = (r['total_debit'] as num?)?.toDouble() ?? 0;
+                  final cr = (r['total_credit'] as num?)?.toDouble() ?? 0;
+                  return DataRow(cells: [
+                    DataCell(SizedBox(width: 150, child: Text('$code $name', overflow: TextOverflow.ellipsis))),
+                    DataCell(Text(dr.toStringAsFixed(2))), DataCell(Text(cr.toStringAsFixed(2))),
+                  ]);
+                }).toList(),
+              )),
+              const Divider(),
+              Text('TOTAL  |  Debit: ${drTotal.toStringAsFixed(2)}  |  Credit: ${crTotal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              Text((drTotal - crTotal).abs() <= 0.01 ? 'Debit and credit totals are balanced.' : 'Warning: Trial Balance is not balanced.', style: TextStyle(fontWeight: FontWeight.w600, color: (drTotal - crTotal).abs() <= 0.01 ? Colors.green : Colors.red)),
+            ]))),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      ));
+    } catch (e) {
+      _message('Could not prepare Trial Balance: $e');
     }
+  }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Sources of Documents & Journal'),
-        bottom: TabBar(
-          controller: _tabController,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white70,
-          tabs: const [
-            Tab(text: 'Sources of Documents (10-Yr)'),
-            Tab(text: 'Journal Entry Structure'),
-            Tab(text: 'Bank Rec & Closing'),
-          ],
-        ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _searchCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Search by FS No. / Party / Type',
-                          prefixIcon: Icon(Icons.search),
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (_) => setState(() {}),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filled(
-                      icon: const Icon(Icons.calendar_month),
-                      tooltip: 'Filter by Date',
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: DateTime.now(),
-                          firstDate: DateTime(2015),
-                          lastDate: DateTime(2040),
-                        );
-                        if (picked != null) {
-                          setState(() {
-                            _selectedDateFilter =
-                                picked.toIso8601String().split('T').first;
-                          });
-                        }
-                      },
-                    ),
-                    if (_selectedDateFilter.isNotEmpty)
-                      IconButton(
-                        icon: const Icon(Icons.clear, color: Colors.red),
-                        onPressed: () =>
-                            setState(() => _selectedDateFilter = ''),
-                      ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: groupedByDate.isEmpty
-                    ? const Center(
-                        child: Text('No source documents archived yet.'))
-                    : ListView(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        children: groupedByDate.entries.map((entry) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.symmetric(
-                                    vertical: 6, horizontal: 10),
-                                margin: const EdgeInsets.only(top: 8, bottom: 4),
-                                color: Colors.indigo.shade100,
-                                child: Text(
-                                  'Date: ${entry.key} (${entry.value.length} Documents)',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                              ...entry.value.map((doc) {
-                                final due = (doc['balance_due'] as num?)
-                                        ?.toDouble() ??
-                                    0.0;
-                                return Card(
-                                  child: ListTile(
-                                    title: Text(
-                                      '${doc['doc_type']} • FS: ${doc['fs_no']}',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13),
-                                    ),
-                                    subtitle: Text(
-                                      '${doc['party_name']} | Net: ETB ${(doc['net_amount'] as num).toStringAsFixed(2)}'
-                                      '${due > 0 ? ' | Balance Due: ${due.toStringAsFixed(2)}' : ''}',
-                                    ),
-                                    trailing: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (due > 0)
-                                          TextButton(
-                                            onPressed: () =>
-                                                _settleRemainingBalance(doc),
-                                            child: const Text('Settle'),
-                                          ),
-                                        IconButton(
-                                          icon: const Icon(Icons.print,
-                                              color: Color(0xFF006B3F)),
-                                          tooltip: 'Print Voucher',
-                                          onPressed: () =>
-                                              _printSourceDocument(doc),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              }),
-                            ],
-                          );
-                        }).toList(),
-                      ),
-              ),
-            ],
-          ),
-          Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(10),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: _showManualJournalDialog,
-                    icon: const Icon(Icons.add),
-                    label: const Text('New General Journal Entry'),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  itemCount: _journals.length,
-                  itemBuilder: (ctx, i) {
-                    final j = _journals[i];
-                    final dr = (j['debit'] as num).toDouble();
-                    final cr = (j['credit'] as num).toDouble();
-                    return Card(
-                      child: ListTile(
-                        dense: true,
-                        title: Text(
-                          '${j['date']} | FS: ${j['fs_no']} | ${j['account_id']} - ${j['account_name']}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(j['description']?.toString() ?? ''),
-                        trailing: Text(
-                          dr > 0
-                              ? 'Dr: ${dr.toStringAsFixed(2)}'
-                              : 'Cr: ${cr.toStringAsFixed(2)}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: dr > 0 ? Colors.blue.shade800 : Colors.brown,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.account_balance,
-                        color: Color(0xFF006B3F)),
-                    title: const Text('Period-End / Year-End Closing',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: const Text(
-                        'Transfer Net Profit/Loss to Retained Earnings (3100)'),
-                    trailing: ElevatedButton(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Retained Earnings automatically updated in Financial Statements!',
-                            ),
-                          ),
-                        );
-                      },
-                      child: const Text('Verify'),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+  void _showChartOfAccounts() {
+    showModalBottomSheet<void>(
+      context: context, isScrollControlled: true,
+      builder: (context) => SafeArea(child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.78,
+        child: Column(children: [
+          const Padding(padding: EdgeInsets.all(16), child: Text('Chart of Accounts', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+          Expanded(child: _accounts.isEmpty ? const Center(child: Text('No accounts found.')) : ListView.separated(
+            itemCount: _accounts.length, separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (context, i) {
+              final a = _accounts[i];
+              return ListTile(leading: const Icon(Icons.account_balance_wallet_outlined), title: Text(_accountLabel(a)), subtitle: Text('${a['type'] ?? ''} 鈥� ${a['category'] ?? ''}'));
+            },
+          )),
+        ]),
+      )),
     );
   }
+
+  Widget _taskCard(IconData icon, String title, String subtitle, VoidCallback action) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: ListTile(
+      leading: CircleAvatar(backgroundColor: const Color(0xFFE4F1EA), child: Icon(icon, color: const Color(0xFF006B3F))),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(subtitle), trailing: const Icon(Icons.chevron_right), onTap: action,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Accounting Tasks'), actions: [IconButton(tooltip: 'Refresh', onPressed: _loadData, icon: const Icon(Icons.refresh))]),
+    body: _loading ? const Center(child: CircularProgressIndicator()) : RefreshIndicator(
+      onRefresh: _loadData,
+      child: ListView(padding: const EdgeInsets.all(16), children: [
+        Card(color: const Color(0xFFEAF4EE), child: const Padding(padding: EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Accounting Work Centre', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Color(0xFF006B3F))),
+          SizedBox(height: 6), Text('Manage journal entries, review accounts, and check debit and credit balances.'),
+        ]))),
+        const SizedBox(height: 12),
+        _taskCard(Icons.post_add, 'General Journal Entry', 'Record a balanced debit and credit transaction', _newJournalEntry),
+        _taskCard(Icons.account_tree_outlined, 'Chart of Accounts', '${_accounts.length} accounts available', _showChartOfAccounts),
+        _taskCard(Icons.balance, 'Trial Balance', 'Review debit and credit totals from posted entries', _showTrialBalance),
+        const SizedBox(height: 18),
+        const Text('Recent Journal Entries', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        if (_recentEntries.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No journal entries recorded yet.')))
+        else ..._recentEntries.map((e) {
+          final dr = (e['debit'] as num?)?.toDouble() ?? 0;
+          final cr = (e['credit'] as num?)?.toDouble() ?? 0;
+          return Card(child: ListTile(
+            title: Text('${e['account_id'] ?? ''} 鈥� ${e['account_name'] ?? ''}'),
+            subtitle: Text('${e['date'] ?? ''}  |  ${e['description'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
+            trailing: Text(dr > 0 ? 'Dr ${dr.toStringAsFixed(2)}' : 'Cr ${cr.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.w600, color: dr > 0 ? Colors.blueGrey : Colors.deepOrange)),
+          ));
+        }),
+      ]),
+    ),
+  );
 }
+                      
+                      return DropdownMenuItem(value: id, child: Text(_accountLabel(a), overflow: TextOverflow.ellipsis));
