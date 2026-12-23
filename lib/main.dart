@@ -279,7 +279,7 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
         'company_name': _nameController.text.trim(),
         'tin': _tinController.text.trim(),
         'tin_number': _tinController.text.trim(),
-        'category': _taxpayerCategory,
+        'tax_category': _taxpayerCategory,
         'taxpayer_category': _taxpayerCategory,
         'legal_form': _legalForm,
         'business_type': _businessType,
