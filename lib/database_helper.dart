@@ -23,16 +23,14 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 3) {
-      await _createDB(db, newVersion);
-    }
+    await _createDB(db, newVersion);
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -94,6 +92,20 @@ class DatabaseHelper {
       )
     ''');
 
+    // Fixed Assets Table (Ethiopian Tax Depreciation Rates)
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS fixed_assets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_code TEXT,
+        asset_name TEXT NOT NULL,
+        tax_category TEXT NOT NULL,
+        depreciation_rate REAL DEFAULT 20.0,
+        acquisition_date TEXT NOT NULL,
+        cost REAL DEFAULT 0.0,
+        accumulated_dep REAL DEFAULT 0.0
+      )
+    ''');
+
     await db.execute('''
       CREATE TABLE IF NOT EXISTS transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -119,8 +131,7 @@ class DatabaseHelper {
         payment_method TEXT DEFAULT 'Cash'
       )
     ''');
-
-    await db.execute('''
+        await db.execute('''
       CREATE TABLE IF NOT EXISTS journal_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         date TEXT NOT NULL,
@@ -134,7 +145,8 @@ class DatabaseHelper {
         source_type TEXT
       )
     ''');
-        await db.execute('''
+
+    await db.execute('''
       CREATE TABLE IF NOT EXISTS source_documents (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         doc_date TEXT NOT NULL,
@@ -197,7 +209,6 @@ class DatabaseHelper {
     await _seedDefaultData(db);
   }
     Future<void> _seedDefaultData(Database db) async {
-    // 1. Default Chart of Accounts
     final accCount = Sqflite.firstIntValue(
       await db.rawQuery('SELECT COUNT(*) FROM chart_of_accounts'),
     );
@@ -210,6 +221,7 @@ class DatabaseHelper {
         {'account_id': '1300', 'account_name': 'Inventory / Merchandise Stock', 'account_type': 'Asset'},
         {'account_id': '1400', 'account_name': 'VAT Receivable (Input VAT)', 'account_type': 'Asset'},
         {'account_id': '1500', 'account_name': 'Property, Plant & Equipment', 'account_type': 'Asset'},
+        {'account_id': '1510', 'account_name': 'Accumulated Depreciation', 'account_type': 'Asset'},
         {'account_id': '2000', 'account_name': 'Accounts Payable', 'account_type': 'Liability'},
         {'account_id': '2100', 'account_name': 'VAT Payable (Output VAT)', 'account_type': 'Liability'},
         {'account_id': '2200', 'account_name': 'Withholding Tax Payable', 'account_type': 'Liability'},
@@ -222,13 +234,13 @@ class DatabaseHelper {
         {'account_id': '5100', 'account_name': 'Salaries & Allowances Expense', 'account_type': 'Expense'},
         {'account_id': '5200', 'account_name': 'Employer Pension Expense (11%)', 'account_type': 'Expense'},
         {'account_id': '5300', 'account_name': 'General & Admin Expense', 'account_type': 'Expense'},
+        {'account_id': '5400', 'account_name': 'Tax Depreciation Expense', 'account_type': 'Expense'},
       ];
       for (var acc in defaults) {
         await db.insert('chart_of_accounts', acc);
       }
     }
 
-    // 2. Default Customer & Default Vendor
     final partyCount = Sqflite.firstIntValue(
       await db.rawQuery('SELECT COUNT(*) FROM parties'),
     );
@@ -255,7 +267,6 @@ class DatabaseHelper {
       });
     }
 
-    // 3. Default Inventory / Sale Item
     final invCount = Sqflite.firstIntValue(
       await db.rawQuery('SELECT COUNT(*) FROM inventory'),
     );
@@ -335,3 +346,4 @@ class DatabaseHelper {
     });
   }
 }
+
