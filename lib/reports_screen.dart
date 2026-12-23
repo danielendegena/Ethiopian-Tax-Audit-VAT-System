@@ -78,7 +78,29 @@ class _ReportsScreenState extends State<ReportsScreen> {
     } else if (_selectedPeriod == 'Annually') {
       return dt.year == _selectedDate.year;
     } else {
-      return dt.year  0 ? profitBeforeTax * 0.30 : 0.0;
+      return !(dt.year > _selectedDate.year);
+    }
+  }
+
+  String get _formattedHeaderDate {
+    final m = _selectedDate.month.toString().padLeft(2, '0');
+    final d = _selectedDate.day.toString().padLeft(2, '0');
+    if (_selectedPeriod == 'Monthly') {
+      return 'For the Month Ended ${_selectedDate.year}-$m-$d';
+    } else if (_selectedPeriod == 'Quarterly') {
+      final q = ((_selectedDate.month - 1) ~/ 3) + 1;
+      return 'Quarter $q - ${_selectedDate.year} (As of ${_selectedDate.year}-$m-$d)';
+    } else if (_selectedPeriod == 'Annually') {
+      return 'For the Year Ended ${_selectedDate.year}-$m-$d';
+    }
+    return 'Multi-Years Period Ending ${_selectedDate.year}-$m-$d';
+  }
+
+  double _calculateBusinessProfitTax(
+      double profitBeforeTax, double grossRevenue) {
+    final entity = _company?['entity_type']?.toString() ?? 'PLC';
+    if (entity.contains('PLC') || entity.contains('Share')) {
+      return profitBeforeTax > 0 ? profitBeforeTax * 0.30 : 0.0;
     }
     if (grossRevenue <= 100000) return 0.0;
     if (grossRevenue <= 500000) return grossRevenue * 0.02;
@@ -612,7 +634,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                     flex: 3,
                                     child: Text(
                                       r[0],
-                                        style: TextStyle(
+                                                                            style: TextStyle(
                                         fontWeight: isHeader
                                             ? FontWeight.bold
                                             : FontWeight.normal,
@@ -643,5 +665,3 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 }
-
-  
