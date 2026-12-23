@@ -24,14 +24,13 @@ class _MaintainScreenState extends State<MaintainScreen>
 
   bool _isLoading = true;
 
-  // የኢትዮጵያ የታክስ ህግ የእርጅና ቅናሽ መጣኔዎች (25%, 20%, 15%, 10%, 5%, 0%)
   final List<Map<String, dynamic>> _etDepreciationRates = [
-    {'rate': 25.0, 'label': '25% - ኮምፒውተር፣ ሶፍትዌር እና የመረጃ ማቀነባበሪያ (Computers & Software)'},
-    {'rate': 20.0, 'label': '20% - ተሽከርካሪዎች፣ የቢሮ ዕቃዎች እና ማሽነሪዎች (Vehicles, Furniture & Plant)'},
-    {'rate': 15.0, 'label': '15% - ልዩ የማምረቻ እና የኮንስትራክሽን መሳሪያዎች (Heavy Machinery/Specialized)'},
-    {'rate': 10.0, 'label': '10% - የማይዳሰሱ ንብረቶች (Intangible Assets - 10 Yrs)'},
-    {'rate': 5.0, 'label': '5% - ህንፃዎች እና ግንባታዎች (Buildings & Structures)'},
-    {'rate': 0.0, 'label': '0% - መሬት እና የማያረጁ ንብረቶች (Land / Non-Depreciable)'},
+    {'rate': 25.0, 'label': '25% - Computers, Software & Data Processing'},
+    {'rate': 20.0, 'label': '20% - Vehicles, Office Furniture & Plant'},
+    {'rate': 15.0, 'label': '15% - Specialized & Construction Machinery'},
+    {'rate': 10.0, 'label': '10% - Intangible Assets (10 Years)'},
+    {'rate': 5.0, 'label': '5% - Buildings & Structures'},
+    {'rate': 0.0, 'label': '0% - Land & Non-Depreciable Assets'},
   ];
 
   @override
@@ -111,9 +110,256 @@ class _MaintainScreenState extends State<MaintainScreen>
             ),
     );
   }
-    // ===========================================================================
-  // 4. INVENTORY TAB (ዕቃዎች እና ክምችት)
-  // ===========================================================================
+    // 1. CHART OF ACCOUNTS TAB
+  Widget _buildAccountsTab() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12.0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('ጠቅላላ የሂሳብ መደቦች (${_accounts.length})',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              ElevatedButton.icon(
+                onPressed: () => _showAccountDialog(),
+                icon: const Icon(Icons.add),
+                label: const Text('አዲስ ሂሳብ ጨምር'),
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.teal.shade700, foregroundColor: Colors.white),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _accounts.isEmpty
+              ? const Center(child: Text('ምንም የሂሳብ መደብ አልተመዘገበም'))
+              : ListView.builder(
+                  itemCount: _accounts.length,
+                  itemBuilder: (context, index) {
+                    final acc = _accounts[index];
+                    final accCode = (acc['account_id'] ?? acc['code'] ?? '').toString();
+                    final accName = (acc['account_name'] ?? acc['name'] ?? '').toString();
+                    return Card(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: Colors.teal.shade100,
+                          child: Text(accCode,
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.teal.shade900)),
+                        ),
+                        title: Text(accName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text('ዓይነት: ${acc['type']} | መደብ: ${acc['category'] ?? ''}'),
+                        trailing: Text('ETB ${_currencyFmt.format((acc['balance'] ?? 0).toDouble())}',
+                            style: const TextStyle(fontWeight: FontWeight.bold)),
+                        onTap: () => _showAccountDialog(existing: acc),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showAccountDialog({Map<String, dynamic>? existing}) async {
+    final codeCtrl = TextEditingController(text: (existing?['account_id'] ?? existing?['code'] ?? '').toString());
+    final nameCtrl = TextEditingController(text: (existing?['account_name'] ?? existing?['name'] ?? '').toString());
+    String selectedAccountType = (existing?['type'] ?? 'Asset').toString();
+    final categoryCtrl = TextEditingController(text: (existing?['category'] ?? '').toString());
+
+    final accountTypes = ['Asset', 'Liability', 'Equity', 'Revenue', 'Expense'];
+    if (!accountTypes.contains(selectedAccountType)) selectedAccountType = 'Asset';
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(existing == null ? 'አዲስ የሂሳብ መደብ' : 'የሂሳብ መደብ ማስተካከያ'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'Account Code (1010)', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Account Name', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: selectedAccountType,
+                  decoration: const InputDecoration(labelText: 'Account Type', border: OutlineInputBorder()),
+                  items: accountTypes.map((t) => DropdownMenuItem<String>(value: t, child: Text(t))).toList(),
+                  onChanged: (val) {
+                    if (val != null) setDialogState(() => selectedAccountType = val);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(controller: categoryCtrl, decoration: const InputDecoration(labelText: 'Category / IFRS Group', border: OutlineInputBorder())),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('ይቅር')),
+            ElevatedButton(
+              onPressed: () async {
+                if (codeCtrl.text.trim().isEmpty || nameCtrl.text.trim().isEmpty) return;
+                final db = await dbHelper.database;
+                final data = <String, dynamic>{
+                  'account_id': codeCtrl.text.trim(),
+                  'account_name': nameCtrl.text.trim(),
+                  'code': codeCtrl.text.trim(),
+                  'name': nameCtrl.text.trim(),
+                  'type': selectedAccountType,
+                  'category': categoryCtrl.text.trim(),
+                };
+                if (existing == null) {
+                  data['balance'] = 0.0;
+                  await db.insert('chart_of_accounts', data);
+                } else {
+                  await db.update('chart_of_accounts', data, where: 'id = ?', whereArgs: [existing['id']]);
+                }
+                if (mounted) Navigator.pop(ctx);
+                _loadAllData();
+              },
+              child: const Text('አስቀምጥ'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+    // 2 & 3. CUSTOMERS & VENDORS TAB
+  Widget _buildPartiesTab(String partyType) {
+    final isCustomer = partyType == 'Customer';
+    final list = isCustomer ? _customers : _vendors;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12.0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(isCustomer ? 'ደንበኞች - Customers (${list.length})' : 'አቅራቢዎች - Vendors (${list.length})',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              ElevatedButton.icon(
+                onPressed: () => _showPartyDialog(partyType),
+                icon: const Icon(Icons.person_add),
+                label: Text(isCustomer ? 'አዲስ ደንበኛ' : 'አዲስ አቅራቢ'),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal.shade700, foregroundColor: Colors.white),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: list.isEmpty
+              ? Center(child: Text(isCustomer ? 'ምንም ደንበኛ አልተመዘገበም' : 'ምንም አቅራቢ አልተመዘገበም'))
+              : ListView.builder(
+                  itemCount: list.length,
+                  itemBuilder: (context, index) {
+                    final item = list[index];
+                    final hasLicense = (item['has_license'] ?? 1) == 1;
+                    final tin = (item['tin'] ?? '').toString();
+                    final is30Percent = !isCustomer && (tin.isEmpty || !hasLicense);
+                    return Card(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: isCustomer ? Colors.blue.shade100 : (is30Percent ? Colors.red.shade100 : Colors.orange.shade100),
+                          child: Icon(isCustomer ? Icons.person : Icons.storefront,
+                              color: isCustomer ? Colors.blue.shade800 : (is30Percent ? Colors.red.shade800 : Colors.orange.shade800)),
+                        ),
+                        title: Text((item['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('TIN: ${tin.isEmpty ? "የለውም" : tin} | ስልክ: ${item['phone'] ?? "-"}'),
+                            if (!isCustomer)
+                              Text(is30Percent ? '⚠️ WHT: 30% (TIN/ፈቃድ የለውም)' : '✅ WHT: 3% (ህጋዊ ፈቃድ አለው)',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: is30Percent ? Colors.red : Colors.green.shade700)),
+                          ],
+                        ),
+                        trailing: IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () => _deleteRecord('parties', item['id'])),
+                        onTap: () => _showPartyDialog(partyType, existing: item),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showPartyDialog(String partyType, {Map<String, dynamic>? existing}) async {
+    final isCustomer = partyType == 'Customer';
+    final nameCtrl = TextEditingController(text: (existing?['name'] ?? '').toString());
+    final tinCtrl = TextEditingController(text: (existing?['tin'] ?? '').toString());
+    final phoneCtrl = TextEditingController(text: (existing?['phone'] ?? '').toString());
+    final addressCtrl = TextEditingController(text: (existing?['address'] ?? '').toString());
+    final creditLimitCtrl = TextEditingController(text: (existing?['credit_limit'] ?? 0).toString());
+    bool hasLicense = (existing?['has_license'] ?? 1) == 1;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(existing == null ? (isCustomer ? 'አዲስ ደንበኛ' : 'አዲስ አቅራቢ') : 'መረጃ ማስተካከያ'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, decoration: InputDecoration(labelText: isCustomer ? 'የደንበኛ ስም' : 'የአቅራቢ ስም', border: const OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: tinCtrl, decoration: const InputDecoration(labelText: 'TIN Number', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: phoneCtrl, decoration: const InputDecoration(labelText: 'ስልክ ቁጥር', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: addressCtrl, decoration: const InputDecoration(labelText: 'አድራሻ (Address)', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                if (isCustomer)
+                  TextField(controller: creditLimitCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'የዱቤ ገደብ (Credit Limit)', border: OutlineInputBorder())),
+                if (!isCustomer)
+                  SwitchListTile(
+                    title: const Text('የታደሰ ንግድ ፈቃድ አለው?'),
+                    subtitle: Text(hasLicense ? 'አዎ (3% WHT)' : 'የለውም (30% WHT)'),
+                    value: hasLicense,
+                    onChanged: (val) => setDialogState(() => hasLicense = val),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('ይቅር')),
+            ElevatedButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                final db = await dbHelper.database;
+                final data = <String, dynamic>{
+                  'type': partyType,
+                  'name': nameCtrl.text.trim(),
+                  'tin': tinCtrl.text.trim(),
+                  'phone': phoneCtrl.text.trim(),
+                  'address': addressCtrl.text.trim(),
+                  'credit_limit': double.tryParse(creditLimitCtrl.text) ?? 0.0,
+                  'has_license': hasLicense ? 1 : 0,
+                };
+                if (existing == null) {
+                  data['balance'] = 0.0;
+                  await db.insert('parties', data);
+                } else {
+                  await db.update('parties', data, where: 'id = ?', whereArgs: [existing['id']]);
+                }
+                if (mounted) Navigator.pop(ctx);
+                _loadAllData();
+              },
+              child: const Text('አስቀምጥ'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+    // 4. INVENTORY TAB
   Widget _buildInventoryTab() {
     return Column(
       children: [
@@ -122,18 +368,13 @@ class _MaintainScreenState extends State<MaintainScreen>
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'የዕቃ ዝርዝር - Inventory (${_inventory.length})',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
+              Text('የዕቃ ዝርዝር - Inventory (${_inventory.length})',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               ElevatedButton.icon(
                 onPressed: () => _showInventoryDialog(),
                 icon: const Icon(Icons.add_box),
                 label: const Text('አዲስ ዕቃ'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.teal.shade700,
-                  foregroundColor: Colors.white,
-                ),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal.shade700, foregroundColor: Colors.white),
               ),
             ],
           ),
@@ -148,32 +389,17 @@ class _MaintainScreenState extends State<MaintainScreen>
                     final qty = (item['quantity_on_hand'] ?? 0).toDouble();
                     final cost = (item['unit_cost'] ?? 0).toDouble();
                     final price = (item['selling_price'] ?? 0).toDouble();
-
                     return Card(
                       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                       child: ListTile(
                         leading: CircleAvatar(
                           backgroundColor: Colors.purple.shade100,
-                          child: Text(
-                            (item['item_code'] ?? 'ITM').toString(),
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.purple.shade900,
-                            ),
-                          ),
+                          child: Text((item['item_code'] ?? 'ITM').toString(),
+                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.purple.shade900)),
                         ),
-                        title: Text(
-                          (item['item_name'] ?? '').toString(),
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(
-                          'ክምችት (Qty): $qty ${item['unit'] ?? 'Pcs'} | መግዣ: ${_currencyFmt.format(cost)} | መሸጫ: ${_currencyFmt.format(price)}',
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () => _deleteRecord('inventory', item['id']),
-                        ),
+                        title: Text((item['item_name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text('ክምችት (Qty): $qty ${item['unit'] ?? 'Pcs'} | መግዣ: ${_currencyFmt.format(cost)} | መሸጫ: ${_currencyFmt.format(price)}'),
+                        trailing: IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () => _deleteRecord('inventory', item['id'])),
                         onTap: () => _showInventoryDialog(existing: item),
                       ),
                     );
@@ -205,46 +431,21 @@ class _MaintainScreenState extends State<MaintainScreen>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: codeCtrl,
-                  decoration: const InputDecoration(labelText: 'Item Code (ITM-001)', border: OutlineInputBorder()),
-                ),
+                TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'Item Code (ITM-001)', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Item Name (የዕቃው ስም)', border: OutlineInputBorder()),
-                ),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Item Name (የዕቃው ስም)', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Expanded(
-                      child: TextField(
-                        controller: qtyCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'On-Hand Qty', border: OutlineInputBorder()),
-                      ),
-                    ),
+                    Expanded(child: TextField(controller: qtyCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'On-Hand Qty', border: OutlineInputBorder()))),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: unitCtrl,
-                        decoration: const InputDecoration(labelText: 'Unit (Pcs/Kg)', border: OutlineInputBorder()),
-                      ),
-                    ),
+                    Expanded(child: TextField(controller: unitCtrl, decoration: const InputDecoration(labelText: 'Unit (Pcs/Kg)', border: OutlineInputBorder()))),
                   ],
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: costCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Unit Cost (ETB)', border: OutlineInputBorder()),
-                ),
+                TextField(controller: costCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Unit Cost (ETB)', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: priceCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Selling Price (ETB)', border: OutlineInputBorder()),
-                ),
+                TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Selling Price (ETB)', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: vatType,
@@ -288,9 +489,7 @@ class _MaintainScreenState extends State<MaintainScreen>
     );
   }
 
-  // ===========================================================================
-  // 5. EMPLOYEES TAB (ሰራተኞች እና ደመወዝ)
-  // ===========================================================================
+  // 5. EMPLOYEES TAB
   Widget _buildEmployeesTab() {
     return Column(
       children: [
@@ -318,25 +517,14 @@ class _MaintainScreenState extends State<MaintainScreen>
                   itemBuilder: (context, index) {
                     final emp = _employees[index];
                     final salary = (emp['basic_salary'] ?? 0).toDouble();
-                    final allowance = (emp['taxable_allowance'] ?? 0).toDouble() +
-                        (emp['non_taxable_allowance'] ?? 0).toDouble();
+                    final allowance = (emp['taxable_allowance'] ?? 0).toDouble() + (emp['non_taxable_allowance'] ?? 0).toDouble();
                     return Card(
                       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                       child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: Colors.indigo.shade100,
-                          child: Icon(Icons.badge, color: Colors.indigo.shade800),
-                        ),
-                        title: Text((emp['full_name'] ?? '').toString(),
-                                                  style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(
-                          'TIN: ${emp['tin'] ?? "-"} | ደመወዝ: ${_currencyFmt.format(salary)} | አበል: ${_currencyFmt.format(allowance)}',
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () => _deleteRecord('employees', emp['id']),
-                        ),
+                        leading: CircleAvatar(backgroundColor: Colors.indigo.shade100, child: Icon(Icons.badge, color: Colors.indigo.shade800)),
+                        title: Text((emp['full_name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text('TIN: ${emp['tin'] ?? "-"} | ደመወዝ: ${_currencyFmt.format(salary)} | አበል: ${_currencyFmt.format(allowance)}'),
+                        trailing: IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () => _deleteRecord('employees', emp['id'])),
                         onTap: () => _showEmployeeDialog(existing: emp),
                       ),
                     );
@@ -361,7 +549,7 @@ class _MaintainScreenState extends State<MaintainScreen>
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: Text(existing == null ? 'አዲስ ሰራተኛ መመዝገቢያ' : 'የሰራተኛ መረጃ ማስተካከያ'),
-          content: SingleChildScrollView(
+                    content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -414,9 +602,7 @@ class _MaintainScreenState extends State<MaintainScreen>
       ),
     );
   }
-    // ===========================================================================
-  // 6. FIXED ASSETS TAB (25%, 20%, 15%, 10%, 5%, 0% & Monthly/Annual Post)
-  // ===========================================================================
+    // 6. FIXED ASSETS TAB (25%, 20%, 15%, 10%, 5%, 0% & Monthly/Annual Post)
   Widget _buildFixedAssetsTab() {
     return Column(
       children: [
@@ -551,8 +737,7 @@ class _MaintainScreenState extends State<MaintainScreen>
       ],
     );
   }
-
-  Future<void> _showFixedAssetDialog({Map<String, dynamic>? existing}) async {
+    Future<void> _showFixedAssetDialog({Map<String, dynamic>? existing}) async {
     final nameCtrl = TextEditingController(text: (existing?['asset_name'] ?? '').toString());
     final costCtrl = TextEditingController(text: (existing?['cost'] ?? 0).toString());
     final accumCtrl = TextEditingController(text: (existing?['accumulated_depreciation'] ?? 0).toString());
@@ -597,7 +782,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                 const SizedBox(height: 10),
                 TextField(controller: dateCtrl, decoration: const InputDecoration(labelText: 'የተገዛበት ቀን (YYYY-MM-DD)', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
-                                TextField(controller: accumCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'እስካሁን የተጠራቀመ እርጅና', border: OutlineInputBorder())),
+                TextField(controller: accumCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'እስካሁን የተጠራቀመ እርጅና', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
                 TextField(controller: assetAccCtrl, decoration: const InputDecoration(labelText: 'Asset Account Code (1500)', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
