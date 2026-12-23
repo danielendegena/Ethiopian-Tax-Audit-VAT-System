@@ -1,7 +1,8 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
@@ -11,339 +12,314 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB('et_tax_audit_v3.db');
+    _database = await _initDB('ethiopian_tax_audit_v3.db');
     return _database!;
   }
 
-  Future<Database> _initDB(String fileName) async {
-    Directory docsDir = await getApplicationDocumentsDirectory();
-    String dbPath = join(docsDir.path, 'ET_Tax_Accounting_Data');
-    await Directory(dbPath).create(recursive: true);
-    String path = join(dbPath, fileName);
+  Future<Database> _initDB(String filePath) async {
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    }
+
+    final dbPath = await getDatabasesPath();
+    final path = join(dbPath, filePath);
 
     return await openDatabase(
       path,
-      version: 4,
+      version: 1,
       onCreate: _createDB,
-      onUpgrade: _upgradeDB,
     );
   }
 
-  Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
-    await _createDB(db, newVersion);
-  }
-
   Future<void> _createDB(Database db, int version) async {
+    // 1. Company Profile Table (Category A & B, Entity Type, Address)
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS app_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS company (
+      CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         tin TEXT NOT NULL,
         vat_number TEXT,
-        category TEXT,
-        entity_type TEXT,
-        business_type TEXT,
-        address TEXT,
-        phone TEXT,
-        email TEXT,
-        is_vat_registered INTEGER DEFAULT 1
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS chart_of_accounts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        account_id TEXT UNIQUE NOT NULL,
-        account_name TEXT NOT NULL,
-        account_type TEXT NOT NULL
-      )
-    ''');
-        await db.execute('''
-      CREATE TABLE IF NOT EXISTS parties (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        party_type TEXT NOT NULL,
-        name TEXT NOT NULL,
-        tin TEXT,
-        address TEXT,
-        phone TEXT,
-        email TEXT,
-        credit_limit REAL DEFAULT 0.0,
-        has_valid_license INTEGER DEFAULT 1
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS inventory (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        item_code TEXT,
-        description TEXT NOT NULL,
-        category TEXT DEFAULT 'General',
-        account_id TEXT DEFAULT '4000',
-        unit_price REAL DEFAULT 0.0,
-        cost_price REAL DEFAULT 0.0,
-        quantity REAL DEFAULT 0.0
-      )
-    ''');
-
-    // Fixed Assets Table (Ethiopian Tax Depreciation Rates)
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS fixed_assets (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        asset_code TEXT,
-        asset_name TEXT NOT NULL,
         tax_category TEXT NOT NULL,
-        depreciation_rate REAL DEFAULT 20.0,
-        acquisition_date TEXT NOT NULL,
-        cost REAL DEFAULT 0.0,
-        accumulated_dep REAL DEFAULT 0.0
+        entity_type TEXT NOT NULL,
+        address TEXT,
+        phone TEXT,
+        fiscal_year_start TEXT
       )
     ''');
 
+    // 2. App Settings & Security Password
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS transactions (
+      CREATE TABLE app_settings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        trans_type TEXT NOT NULL,
-        date TEXT NOT NULL,
-        reference_no TEXT,
-        fs_no TEXT,
-        party_id INTEGER,
-        party_name TEXT,
-        party_tin TEXT,
-        inventory_id INTEGER,
-        account_id TEXT,
-        category_name TEXT,
-        description TEXT,
-        quantity REAL DEFAULT 1.0,
-        vat_type TEXT DEFAULT 'Standard 15%',
-        base_amount REAL DEFAULT 0.0,
-        vat_amount REAL DEFAULT 0.0,
-        wht_amount REAL DEFAULT 0.0,
-        total_amount REAL DEFAULT 0.0,
-        paid_amount REAL DEFAULT 0.0,
-        balance_due REAL DEFAULT 0.0,
-        payment_method TEXT DEFAULT 'Cash'
+        setting_key TEXT UNIQUE NOT NULL,
+        setting_value TEXT NOT NULL
       )
     ''');
-        await db.execute('''
-      CREATE TABLE IF NOT EXISTS journal_entries (
+
+    // 3. Chart of Accounts (IFRS & Ethiopian Tax Compatible)
+    await db.execute('''
+      CREATE TABLE chart_of_accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT UNIQUE NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        category TEXT,
+        balance REAL DEFAULT 0.0
+      )
+    ''');
+
+    // 4. Journal Entries (Double-Entry General Ledger)
+    await db.execute('''
+      CREATE TABLE journal_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         date TEXT NOT NULL,
-        reference_no TEXT,
-        fs_no TEXT,
-        account_id TEXT NOT NULL,
-        account_name TEXT NOT NULL,
+        reference TEXT,
+        account_code TEXT NOT NULL,
         description TEXT,
         debit REAL DEFAULT 0.0,
-        credit REAL DEFAULT 0.0,
-        source_type TEXT
+        credit REAL DEFAULT 0.0
       )
     ''');
 
+    // 5. Parties (Customers & Vendors with 3% / 30% WHT tracking)
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS source_documents (
+      CREATE TABLE parties (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        doc_date TEXT NOT NULL,
-        doc_type TEXT NOT NULL,
-        fs_no TEXT,
-        reference_no TEXT,
-        party_name TEXT,
-        party_tin TEXT,
-        description TEXT,
-        has_vat INTEGER DEFAULT 0,
-        base_amount REAL DEFAULT 0.0,
-        vat_amount REAL DEFAULT 0.0,
-        wht_amount REAL DEFAULT 0.0,
-        net_amount REAL DEFAULT 0.0,
-        paid_amount REAL DEFAULT 0.0,
-        balance_due REAL DEFAULT 0.0,
-        payment_method TEXT,
-        created_at TEXT
+        type TEXT NOT NULL,
+        name TEXT NOT NULL,
+        tin TEXT,
+        phone TEXT,
+        address TEXT,
+        credit_limit REAL DEFAULT 0.0,
+        has_license INTEGER DEFAULT 1,
+        balance REAL DEFAULT 0.0
       )
     ''');
 
+    // 6. Inventory Items
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS employees (
+      CREATE TABLE inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        emp_id TEXT,
+        item_code TEXT,
+        item_name TEXT NOT NULL,
+        unit TEXT DEFAULT 'Pcs',
+        quantity_on_hand REAL DEFAULT 0.0,
+        unit_cost REAL DEFAULT 0.0,
+        selling_price REAL DEFAULT 0.0,
+        vat_type TEXT DEFAULT '15% Standard'
+      )
+    ''');
+
+    // 7. Employees (Ethiopian Income Tax & 7%/11% Pension)
+    await db.execute('''
+      CREATE TABLE employees (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         full_name TEXT NOT NULL,
         tin TEXT,
         position TEXT,
         basic_salary REAL DEFAULT 0.0,
-        taxable_allowance_type TEXT DEFAULT 'None',
         taxable_allowance REAL DEFAULT 0.0,
-        non_taxable_allowance_type TEXT DEFAULT 'None',
-        non_taxable_allowance REAL DEFAULT 0.0
+        non_taxable_allowance REAL DEFAULT 0.0,
+        is_permanent INTEGER DEFAULT 1
       )
     ''');
 
+    // 8. Fixed Assets (Ethiopian Tax Law Rates: 25%, 20%, 15%, 10%, 5%, 0%)
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS payroll_runs (
+      CREATE TABLE fixed_assets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_name TEXT NOT NULL,
+        cost REAL DEFAULT 0.0,
+        depreciation_rate REAL DEFAULT 20.0,
+        purchase_date TEXT,
+        accumulated_depreciation REAL DEFAULT 0.0,
+        asset_account TEXT DEFAULT '1500',
+        dep_expense_account TEXT DEFAULT '6300',
+        accum_dep_account TEXT DEFAULT '1590'
+      )
+    ''');
+        // 9. Sales & Purchase Transactions (VAT 15%/0%/Exempt, WHT 3%/30%, Credit/Cash)
+    await db.execute('''
+      CREATE TABLE transactions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        date TEXT NOT NULL,
+        invoice_no TEXT,
+        party_id INTEGER,
+        party_name TEXT,
+        party_tin TEXT,
+        description TEXT,
+        item_id INTEGER,
+        quantity REAL DEFAULT 1.0,
+        subtotal REAL DEFAULT 0.0,
+        vat_type TEXT DEFAULT '15% Standard',
+        vat_amount REAL DEFAULT 0.0,
+        wht_rate REAL DEFAULT 0.0,
+        wht_amount REAL DEFAULT 0.0,
+        total_amount REAL DEFAULT 0.0,
+        payment_method TEXT DEFAULT 'Cash',
+        status TEXT DEFAULT 'Completed'
+      )
+    ''');
+
+    // 10. Payroll Runs (Monthly Payroll Register, Overtime, Income Tax, 7%/11% Pension)
+    await db.execute('''
+      CREATE TABLE payroll_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        month_year TEXT NOT NULL,
         pay_date TEXT NOT NULL,
-        period_label TEXT,
-        emp_name TEXT NOT NULL,
-        emp_tin TEXT,
+        employee_id INTEGER,
+        employee_name TEXT,
+        employee_tin TEXT,
         basic_salary REAL DEFAULT 0.0,
-        taxable_allowance_type TEXT,
-        taxable_allowance REAL DEFAULT 0.0,
-        non_taxable_allowance_type TEXT,
-        non_taxable_allowance REAL DEFAULT 0.0,
         overtime REAL DEFAULT 0.0,
-        taxable_gross_pay REAL DEFAULT 0.0,
-        total_gross_pay REAL DEFAULT 0.0,
+        taxable_allowance REAL DEFAULT 0.0,
+        non_taxable_allowance REAL DEFAULT 0.0,
+        gross_pay REAL DEFAULT 0.0,
+        taxable_income REAL DEFAULT 0.0,
         income_tax REAL DEFAULT 0.0,
-        emp_pension_7 REAL DEFAULT 0.0,
-        comp_pension_11 REAL DEFAULT 0.0,
+        employee_pension REAL DEFAULT 0.0,
+        employer_pension REAL DEFAULT 0.0,
         other_deductions REAL DEFAULT 0.0,
         net_pay REAL DEFAULT 0.0
       )
     ''');
 
-    await _seedDefaultData(db);
-  }
-    Future<void> _seedDefaultData(Database db) async {
-    final accCount = Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) FROM chart_of_accounts'),
-    );
-    if ((accCount ?? 0) == 0) {
-      final defaults = [
-        {'account_id': '1000', 'account_name': 'Cash on Hand', 'account_type': 'Asset'},
-        {'account_id': '1010', 'account_name': 'Cash at Bank', 'account_type': 'Asset'},
-        {'account_id': '1100', 'account_name': 'Accounts Receivable', 'account_type': 'Asset'},
-        {'account_id': '1200', 'account_name': 'Withholding Tax Receivable (3%)', 'account_type': 'Asset'},
-        {'account_id': '1300', 'account_name': 'Inventory / Merchandise Stock', 'account_type': 'Asset'},
-        {'account_id': '1400', 'account_name': 'VAT Receivable (Input VAT)', 'account_type': 'Asset'},
-        {'account_id': '1500', 'account_name': 'Property, Plant & Equipment', 'account_type': 'Asset'},
-        {'account_id': '1510', 'account_name': 'Accumulated Depreciation', 'account_type': 'Asset'},
-        {'account_id': '2000', 'account_name': 'Accounts Payable', 'account_type': 'Liability'},
-        {'account_id': '2100', 'account_name': 'VAT Payable (Output VAT)', 'account_type': 'Liability'},
-        {'account_id': '2200', 'account_name': 'Withholding Tax Payable', 'account_type': 'Liability'},
-        {'account_id': '2300', 'account_name': 'Payroll Income Tax Payable', 'account_type': 'Liability'},
-        {'account_id': '2400', 'account_name': 'Pension Payable (7% + 11%)', 'account_type': 'Liability'},
-        {'account_id': '3000', 'account_name': 'Owner / Paid-in Capital', 'account_type': 'Equity'},
-        {'account_id': '3100', 'account_name': 'Retained Earnings', 'account_type': 'Equity'},
-        {'account_id': '4000', 'account_name': 'Sales & Service Revenue', 'account_type': 'Revenue'},
-        {'account_id': '5000', 'account_name': 'Cost of Goods Sold', 'account_type': 'Expense'},
-        {'account_id': '5100', 'account_name': 'Salaries & Allowances Expense', 'account_type': 'Expense'},
-        {'account_id': '5200', 'account_name': 'Employer Pension Expense (11%)', 'account_type': 'Expense'},
-        {'account_id': '5300', 'account_name': 'General & Admin Expense', 'account_type': 'Expense'},
-        {'account_id': '5400', 'account_name': 'Tax Depreciation Expense', 'account_type': 'Expense'},
-      ];
-      for (var acc in defaults) {
-        await db.insert('chart_of_accounts', acc);
-      }
-    }
-
-    final partyCount = Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) FROM parties'),
-    );
-    if ((partyCount ?? 0) == 0) {
-      await db.insert('parties', {
-        'party_type': 'Customer',
-        'name': 'Walk-in / Default Customer',
-        'tin': '0000000000',
-        'address': 'Addis Ababa',
-        'phone': '+251900000000',
-        'email': 'customer@example.com',
-        'credit_limit': 100000.0,
-        'has_valid_license': 1,
-      });
-      await db.insert('parties', {
-        'party_type': 'Vendor',
-        'name': 'General / Default Supplier',
-        'tin': '0000000001',
-        'address': 'Addis Ababa',
-        'phone': '+251900000001',
-        'email': 'vendor@example.com',
-        'credit_limit': 0.0,
-        'has_valid_license': 1,
-      });
-    }
-
-    final invCount = Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) FROM inventory'),
-    );
-    if ((invCount ?? 0) == 0) {
-      await db.insert('inventory', {
-        'item_code': 'ITEM-001',
-        'description': 'Default Merchandise / Service Item',
-        'category': 'General',
-        'account_id': '4000',
-        'unit_price': 1000.0,
-        'cost_price': 700.0,
-        'quantity': 100.0,
-      });
-    }
-  }
-
-  Future<void> saveSourceDocument({
-    required String docDate,
-    required String docType,
-    required String fsNo,
-    required String referenceNo,
-    required String partyName,
-    required String partyTin,
-    required String description,
-    required bool hasVat,
-    required double baseAmount,
-    required double vatAmount,
-    required double whtAmount,
-    required double netAmount,
-    required double paidAmount,
-    required double balanceDue,
-    required String paymentMethod,
-  }) async {
-    final db = await database;
-    await db.insert('source_documents', {
-      'doc_date': docDate,
-      'doc_type': docType,
-      'fs_no': fsNo,
-      'reference_no': referenceNo,
-      'party_name': partyName,
-      'party_tin': partyTin,
-      'description': description,
-      'has_vat': hasVat ? 1 : 0,
-      'base_amount': baseAmount,
-      'vat_amount': vatAmount,
-      'wht_amount': whtAmount,
-      'net_amount': netAmount,
-      'paid_amount': paidAmount,
-      'balance_due': balanceDue,
-      'payment_method': paymentMethod,
-      'created_at': DateTime.now().toIso8601String(),
+    // Default Security Password (1234)
+    await db.insert('app_settings', {
+      'setting_key': 'app_password',
+      'setting_value': '1234',
     });
+
+    // Seed Default Ethiopian IFRS Chart of Accounts
+    await _seedDefaultAccounts(db);
   }
 
-  Future<void> postJournalLine({
-    required String date,
-    required String referenceNo,
-    required String fsNo,
-    required String accountId,
-    required String accountName,
-    required String description,
-    required double debit,
-    required double credit,
-    required String sourceType,
-  }) async {
+  Future<void> _seedDefaultAccounts(Database db) async {
+    final defaultAccounts = [
+      // Assets (1000 - 1999)
+      {'code': '1010', 'name': 'Cash on Hand (ጥሬ ገንዘብ)', 'type': 'Asset', 'category': 'Current Asset'},
+      {'code': '1020', 'name': 'Cash at Bank - CBE / Commercial Banks', 'type': 'Asset', 'category': 'Current Asset'},
+      {'code': '1100', 'name': 'Accounts Receivable (የሚሰበሰብ ሂሳብ)', 'type': 'Asset', 'category': 'Current Asset'},
+      {'code': '1200', 'name': 'Inventory / Merchandise Stock', 'type': 'Asset', 'category': 'Current Asset'},
+      {'code': '1300', 'name': 'VAT Receivable (Input VAT)', 'type': 'Asset', 'category': 'Current Asset'},
+      {'code': '1310', 'name': 'Withholding Tax Receivable (3% Prepaid Tax)', 'type': 'Asset', 'category': 'Current Asset'},
+      {'code': '1500', 'name': 'Property, Plant & Equipment (ቋሚ ንብረቶች)', 'type': 'Asset', 'category': 'Non-Current Asset'},
+      {'code': '1590', 'name': 'Accumulated Depreciation (የተጠራቀመ እርጅና)', 'type': 'Asset', 'category': 'Non-Current Asset'},
+
+      // Liabilities (2000 - 2999)
+      {'code': '2010', 'name': 'Accounts Payable (የሚከፈል ሂሳብ)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'code': '2100', 'name': 'VAT Payable (Output VAT)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'code': '2110', 'name': 'Withholding Tax Payable (3% / 30% WHT)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'code': '2200', 'name': 'Employee Income Tax Payable (PAYE)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'code': '2210', 'name': 'Pension Payable (7% + 11% = 18%)', 'type': 'Liability', 'category': 'Current Liability'},
+      {'code': '2500', 'name': 'Long-Term Bank Loan (የረጅም ጊዜ ብድር)', 'type': 'Liability', 'category': 'Non-Current Liability'},
+
+      // Equity (3000 - 3999)
+      {'code': '3010', 'name': 'Owner Capital / Share Capital (መነሻ ካፒታል)', 'type': 'Equity', 'category': 'Equity'},
+      {'code': '3020', 'name': 'Retained Earnings (ያልተከፋፈለ ትርፍ)', 'type': 'Equity', 'category': 'Equity'},
+
+      // Revenue (4000 - 4999)
+      {'code': '4010', 'name': 'Sales Revenue - Standard 15% VAT', 'type': 'Revenue', 'category': 'Operating Revenue'},
+      {'code': '4020', 'name': 'Sales Revenue - Zero-Rated / Export (0%)', 'type': 'Revenue', 'category': 'Operating Revenue'},
+      {'code': '4030', 'name': 'Sales Revenue - VAT Exempt', 'type': 'Revenue', 'category': 'Operating Revenue'},
+      {'code': '4040', 'name': 'Service Income (የአገልግሎት ገቢ)', 'type': 'Revenue', 'category': 'Operating Revenue'},
+
+      // Expenses (5000 - 6999)
+      {'code': '5010', 'name': 'Cost of Goods Sold (COGS)', 'type': 'Expense', 'category': 'Direct Cost'},
+      {'code': '6010', 'name': 'Salaries & Wages Expense (የደመወዝ ወጪ)', 'type': 'Expense', 'category': 'Operating Expense'},
+      {'code': '6020', 'name': 'Employer Pension Contribution (11%)', 'type': 'Expense', 'category': 'Operating Expense'},
+      {'code': '6100', 'name': 'Office Rent Expense (የቢሮ ኪራይ)', 'type': 'Expense', 'category': 'Operating Expense'},
+      {'code': '6200', 'name': 'Utilities, Telecom & Internet', 'type': 'Expense', 'category': 'Operating Expense'},
+      {'code': '6300', 'name': 'Depreciation Expense (የእርጅና ቅናሽ ወጪ)', 'type': 'Expense', 'category': 'Operating Expense'},
+    ];
+
+    for (final acc in defaultAccounts) {
+      await db.insert('chart_of_accounts', acc,
+          conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+    // ===========================================================================
+  // HELPER METHODS: COMPANY, SECURITY & ETHIOPIAN AMENDED TAX CALCULATORS
+  // ===========================================================================
+
+  Future<Map<String, dynamic>?> getCompanyProfile() async {
     final db = await database;
-    await db.insert('journal_entries', {
-      'date': date,
-      'reference_no': referenceNo,
-      'fs_no': fsNo,
-      'account_id': accountId,
-      'account_name': accountName,
-      'description': description,
-      'debit': debit,
-      'credit': credit,
-      'source_type': sourceType,
+    final res = await db.query('company', limit: 1);
+    return res.isNotEmpty ? res.first : null;
+  }
+
+  Future<void> saveCompanyProfile(Map<String, dynamic> data) async {
+    final db = await database;
+    final existing = await getCompanyProfile();
+    if (existing == null) {
+      await db.insert('company', data);
+    } else {
+      await db.update('company', data, where: 'id = ?', whereArgs: [existing['id']]);
+    }
+  }
+
+  Future<String> getAppPassword() async {
+    final db = await database;
+    final res = await db.query('app_settings',
+        where: 'setting_key = ?', whereArgs: ['app_password']);
+    if (res.isNotEmpty) {
+      return res.first['setting_value'].toString();
+    }
+    return '1234';
+  }
+
+  Future<void> updateAppPassword(String newPassword) async {
+    final db = await database;
+    await db.insert(
+      'app_settings',
+      {'setting_key': 'app_password', 'setting_value': newPassword},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// የኢትዮጵያ የተሻሻለው የገቢ ግብር ማስያ (Amended Proclamation No. 1395/2025)
+  /// 0-2,000 (0%) | 2,001-4,000 (15%) | 4,001-7,000 (20%) | 7,001-10,000 (25%) | 10,001-14,000 (30%) | >14,000 (35%)
+  static double calculateEthiopianIncomeTax(double taxableIncome) {
+    if (taxableIncome <= 2000) return 0.0;
+    if (taxableIncome <= 4000) return (taxableIncome * 0.15) - 300.0;
+    if (taxableIncome <= 7000) return (taxableIncome * 0.20) - 500.0;
+    if (taxableIncome <= 10000) return (taxableIncome * 0.25) - 850.0;
+    if (taxableIncome <= 14000) return (taxableIncome * 0.30) - 1350.0;
+    return (taxableIncome * 0.35) - 2050.0;
+  }
+
+  /// የDouble-Entry Journal መመዝገቢያ እና የሂሳብ ሚዛን ማዘመኛ
+  Future<void> postJournalPair({
+    required String date,
+    required String reference,
+    required String debitAccount,
+    required String creditAccount,
+    required double amount,
+    required String description,
+  }) async {
+    if (amount <= 0) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.insert('journal_entries', {
+        'date': date,
+        'reference': reference,
+        'account_code': debitAccount,
+        'description': description,
+        'debit': amount,
+        'credit': 0.0,
+      });
+      await txn.insert('journal_entries', {
+        'date': date,
+        'reference': reference,
+        'account_code': creditAccount,
+        'description': description,
+        'debit': 0.0,
+        'credit': amount,
+      });
     });
   }
 }
 
+    
