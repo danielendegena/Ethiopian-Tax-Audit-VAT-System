@@ -1,29 +1,54 @@
-name: ethiopian_tax_audit_vat_system
-description: ET Tax & VAT Accounting System (Peachtree Style + Ethiopian Tax & IFRS)
+name: af_accounting
+description: AF Training Academy Accounting and Finance Management Application
 publish_to: 'none'
+
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.0.0 <4.0.0'
+  sdk: '>=3.3.0 <4.0.0'
 
 dependencies:
   flutter:
     sdk: flutter
-  sqflite: any
-  sqflite_common_ffi: any
-  path: any
-  intl: any
-  file_picker: any
-  share_plus: any
-  path_provider: any
-  pdf: any
-  printing: any
+
+  cupertino_icons: ^1.0.8
+
+  # Database
+  sqflite: ^2.4.2
+  path: ^1.9.1
+
+  # Date and Currency Formatting
+  intl: ^0.20.2
+
+  # Local Preferences
+  shared_preferences: ^2.3.5
+
+  # File Export
+  path_provider: ^2.1.5
+
+  # PDF and Printing
+  pdf: ^3.11.3
+  printing: ^5.14.2
+
+  # Excel Export
+  excel: ^4.0.6
+
+  # CSV Export
+  csv: ^6.0.0
+
+  # File Sharing
+  share_plus: ^10.1.4
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: any
+
+  flutter_lints: ^4.0.0
 
 flutter:
   uses-material-design: true
+
+  # Add application assets here when needed.
+  # assets:
+  #   - assets/images/
   
