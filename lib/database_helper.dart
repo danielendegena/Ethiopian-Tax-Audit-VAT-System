@@ -208,11 +208,7 @@ class DatabaseHelper {
   }
 
   // NEW TABLES WILL BE COMPLETED IN PART 2 AND PART 3.
-
-  Future<void> _createNewSystemTables(Database db) async {
-    // Reserved for new system tables.
-  }
-
+  
   // EXISTING SOURCE DOCUMENT METHODS
   Future<int> saveSourceDocument({
     required String sourceType,
