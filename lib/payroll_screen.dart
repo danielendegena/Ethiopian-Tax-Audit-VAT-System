@@ -55,7 +55,6 @@ class _PayrollScreenState extends State<PayrollScreen> {
   double numberValue(TextEditingController controller) {
     return double.tryParse(controller.text.trim()) ?? 0;
   }
-
   void calculatePayroll() {
     basicSalary = numberValue(basicSalaryController);
     allowance = numberValue(allowanceController);
@@ -77,7 +76,6 @@ class _PayrollScreenState extends State<PayrollScreen> {
 
     setState(() {});
   }
-
   // Ethiopian employment income tax calculation.
   // Confirm applicable tax rules before production use.
   double calculateEmploymentTax(double income) {
