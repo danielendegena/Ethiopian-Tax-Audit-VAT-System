@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 // Existing application screens
@@ -9,9 +8,6 @@ import 'payroll_screen.dart';
 import 'accounting_tasks_screen.dart';
 import 'reports_screen.dart';
 import 'report_center_screen.dart';
-
-// Existing database
-import 'database_helper.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -61,75 +57,131 @@ class MainDashboardScreen extends StatefulWidget {
   State<MainDashboardScreen> createState() =>
       _MainDashboardScreenState();
 }
+
 class _MainDashboardScreenState
     extends State<MainDashboardScreen> {
 
   int selectedIndex = 0;
 
+  static const Color primary = Color(0xFF17365D);
+  static const Color accent = Color(0xFF087E6B);
+
   final List<_MenuItem> menuItems = const [
     _MenuItem('Dashboard', Icons.dashboard),
-    _MenuItem('Sales & Receivables', Icons.point_of_sale),
-    _MenuItem('Purchases & Payables', Icons.shopping_cart),
-    _MenuItem('Maintain & Master Data', Icons.account_tree),
-    _MenuItem('Payroll & Pension', Icons.people),
-    _MenuItem('Accounting Tasks', Icons.menu_book),
+    _MenuItem('Sales Management', Icons.point_of_sale),
+    _MenuItem('Purchases Management', Icons.shopping_cart),
+    _MenuItem('Maintain', Icons.settings),
+    _MenuItem('Payroll Management', Icons.people),
+    _MenuItem('Accounting Tasks', Icons.calculate),
     _MenuItem('Financial Reports', Icons.assessment),
-    _MenuItem('Tax Reports', Icons.receipt_long),
-    _MenuItem('Tax Audit Reports', Icons.fact_check),
+    _MenuItem('VAT & Tax Reports', Icons.receipt_long),
+    _MenuItem('Audit Reports', Icons.fact_check),
     _MenuItem('Report Center', Icons.analytics),
-    _MenuItem('Company Settings', Icons.settings),
   ];
 
   void _selectPage(int index) {
+    if (index < 0 || index >= menuItems.length) return;
+
     setState(() {
       selectedIndex = index;
     });
+
+    if (Navigator.canPop(context)) {
+      Navigator.pop(context);
+    }
   }
 
   Widget _buildSidebar() {
     return Container(
-      width: 245,
-      color: const Color(0xFF17365D),
+      width: 255,
+      color: primary,
       child: Column(
         children: [
-          const SizedBox(
-            height: 90,
-            child: Center(
-              child: Text(
-                'ET TAX & VAT SYSTEM',
-                style: TextStyle(
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 28,
+            ),
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.account_balance,
                   color: Colors.white,
-                  fontWeight: FontWeight.bold,
+                  size: 42,
                 ),
-              ),
+                SizedBox(height: 12),
+                Text(
+                  'AF TRAINING',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 21,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                SizedBox(height: 5),
+                Text(
+                  'Accounting & Tax System',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
             ),
           ),
+
           const Divider(color: Colors.white24),
+
           Expanded(
             child: ListView.builder(
               itemCount: menuItems.length,
               itemBuilder: (context, index) {
                 final item = menuItems[index];
+                final selected = selectedIndex == index;
 
-                return ListTile(
-                  selected: selectedIndex == index,
-                  selectedTileColor: const Color(0xFF087E6B),
-                  leading: Icon(
-                    item.icon,
-                    color: Colors.white,
+                return Container(
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
                   ),
-                  title: Text(
-                    item.title,
-                    style: const TextStyle(
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? accent
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: ListTile(
+                    leading: Icon(
+                      item.icon,
                       color: Colors.white,
-                      fontSize: 12,
                     ),
+                    title: Text(
+                      item.title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                      ),
+                    ),
+                    selected: selected,
+                    onTap: () => _selectPage(index),
                   ),
-                  onTap: () {
-                    _selectPage(index);
-                  },
                 );
               },
+            ),
+          ),
+
+          const Divider(color: Colors.white24),
+
+          const Padding(
+            padding: EdgeInsets.all(14),
+            child: Text(
+              'AF Training Academy',
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 11,
+              ),
             ),
           ),
         ],
@@ -140,53 +192,90 @@ class _MainDashboardScreenState
   Widget _buildTopBar() {
     return Container(
       height: 58,
-      color: Colors.white,
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: const Row(
+      color: Colors.white,
+      child: Row(
         children: [
-          Text(
-            'ET Tax & VAT Accounting System',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 17,
+          Expanded(
+            child: Text(
+              menuItems[selectedIndex].title,
+              style: const TextStyle(
+                color: primary,
+                fontSize: 19,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
-          Spacer(),
-          Icon(Icons.account_balance),
-          SizedBox(width: 8),
-          Text('Accounting Management'),
+          const Icon(
+            Icons.account_circle,
+            color: primary,
+            size: 28,
+          ),
+          const SizedBox(width: 8),
+          const Text(
+            'Administrator',
+            style: TextStyle(fontSize: 13),
+          ),
         ],
       ),
     );
   }
-  
+
   Widget _buildDashboard() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Company Overview',
+            'Welcome to AF Training',
             style: TextStyle(
               fontSize: 23,
               fontWeight: FontWeight.bold,
+              color: primary,
             ),
           ),
-          const SizedBox(height: 20),
+
+          const SizedBox(height: 8),
+
+          const Text(
+            'Accounting, Tax Audit, VAT and Payroll Management',
+            style: TextStyle(
+              color: Colors.grey,
+              fontSize: 13,
+            ),
+          ),
+
+          const SizedBox(height: 22),
 
           Wrap(
             spacing: 12,
             runSpacing: 12,
             children: [
-              _summary('Total Sales', 'ETB 0.00',
-                  Icons.trending_up, Colors.green),
-              _summary('Total Purchases', 'ETB 0.00',
-                  Icons.shopping_cart, Colors.blue),
-              _summary('VAT Payable', 'ETB 0.00',
-                  Icons.receipt_long, Colors.orange),
-              _summary('Net Profit', 'ETB 0.00',
-                  Icons.account_balance_wallet, Colors.purple),
+              _summary(
+                'Total Sales',
+                'ETB 0.00',
+                Icons.trending_up,
+                Colors.green,
+              ),
+              _summary(
+                'Total Purchases',
+                'ETB 0.00',
+                Icons.shopping_cart,
+                Colors.blue,
+              ),
+              _summary(
+                'VAT Payable',
+                'ETB 0.00',
+                Icons.receipt_long,
+                Colors.orange,
+              ),
+              _summary(
+                'Net Profit',
+                'ETB 0.00',
+                Icons.account_balance_wallet,
+                Colors.purple,
+              ),
             ],
           ),
 
@@ -219,12 +308,38 @@ class _MainDashboardScreenState
               _activity('Tax Audit Report', Icons.fact_check, 8),
             ],
           ),
+
+          const SizedBox(height: 20),
+
+          const Text(
+            'Other Modules',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          GridView.count(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisCount:
+                MediaQuery.of(context).size.width > 850 ? 3 : 2,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            childAspectRatio: 2.2,
+            children: [
+              _activity('Payroll Management', Icons.people, 4),
+              _activity('Accounting Tasks', Icons.calculate, 5),
+              _activity('Report Center', Icons.analytics, 9),
+            ],
+          ),
         ],
       ),
     );
   }
-
-  Widget _summary(
+    Widget _summary(
     String title,
     String value,
     IconData icon,
@@ -233,6 +348,7 @@ class _MainDashboardScreenState
     return SizedBox(
       width: 220,
       child: Card(
+        elevation: 2,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
@@ -243,14 +359,18 @@ class _MainDashboardScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title,
-                        style: const TextStyle(color: Colors.grey)),
+                    Text(
+                      title,
+                      style: const TextStyle(color: Colors.grey),
+                    ),
                     const SizedBox(height: 6),
-                    Text(value,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                        )),
+                    Text(
+                      value,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -261,25 +381,39 @@ class _MainDashboardScreenState
     );
   }
 
-  Widget _activity(String title, IconData icon, int index) {
+  Widget _activity(
+    String title,
+    IconData icon,
+    int index,
+  ) {
     return Card(
+      elevation: 2,
       child: InkWell(
+        borderRadius: BorderRadius.circular(8),
         onTap: () => _selectPage(index),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
-              Icon(icon, color: const Color(0xFF087E6B)),
+              Icon(icon, color: accent),
               const SizedBox(width: 10),
-              Expanded(child: Text(title)),
-              const Icon(Icons.arrow_forward_ios, size: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              const Icon(
+                Icons.arrow_forward_ios,
+                size: 12,
+              ),
             ],
           ),
         ),
       ),
     );
   }
-  
+
   Widget _buildWorkspace() {
     Widget page;
 
@@ -287,30 +421,36 @@ class _MainDashboardScreenState
       case 1:
         page = const SalesScreen();
         break;
+
       case 2:
         page = const PurchasesScreen();
         break;
+
       case 3:
         page = const MaintainScreen();
         break;
+
       case 4:
         page = const PayrollScreen();
         break;
+
       case 5:
         page = const AccountingTasksScreen();
         break;
+
       case 6:
+      case 7:
+      case 8:
         page = const ReportsScreen();
         break;
+
       case 9:
         page = const ReportCenterScreen();
         break;
+
       default:
-        page = Center(
-          child: Text(
-            menuItems[selectedIndex].title,
-            style: const TextStyle(fontSize: 22),
-          ),
+        page = const Center(
+          child: Text('Module not available'),
         );
     }
 
@@ -320,10 +460,16 @@ class _MainDashboardScreenState
   Widget _buildStatusBar() {
     return Container(
       height: 28,
-      color: const Color(0xFF17365D),
+      color: primary,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: const Row(
         children: [
+          Icon(
+            Icons.circle,
+            color: Colors.greenAccent,
+            size: 8,
+          ),
+          SizedBox(width: 7),
           Text(
             'System Ready',
             style: TextStyle(
@@ -333,7 +479,7 @@ class _MainDashboardScreenState
           ),
           Spacer(),
           Text(
-            'ET Tax & VAT Accounting System',
+            'AF Training Accounting System',
             style: TextStyle(
               color: Colors.white70,
               fontSize: 10,
@@ -354,8 +500,11 @@ class _MainDashboardScreenState
           appBar: desktop
               ? null
               : AppBar(
-                  title: const Text('ET Tax & VAT Accounting'),
+                  title: const Text(
+                    'AF Training Accounting',
+                  ),
                 ),
+
           drawer: desktop
               ? null
               : Drawer(
@@ -363,18 +512,22 @@ class _MainDashboardScreenState
                     child: _buildSidebar(),
                   ),
                 ),
+
           body: Row(
             children: [
               if (desktop) _buildSidebar(),
+
               Expanded(
                 child: Column(
                   children: [
                     if (desktop) _buildTopBar(),
+
                     Expanded(
                       child: selectedIndex == 0
                           ? _buildDashboard()
                           : _buildWorkspace(),
                     ),
+
                     _buildStatusBar(),
                   ],
                 ),
