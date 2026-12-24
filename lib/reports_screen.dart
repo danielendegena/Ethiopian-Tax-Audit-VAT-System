@@ -1,3 +1,9 @@
+// ============================================================
+// AF TRAINING - ACCOUNTING & TAX REPORTING SYSTEM
+// File: lib/report_screen.dart
+// PART 1 OF 2
+// ============================================================
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'database_helper.dart';
@@ -12,12 +18,20 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen> {
   final DatabaseHelper dbHelper = DatabaseHelper.instance;
 
-  DateTime startDate = DateTime(DateTime.now().year, 1, 1);
+  DateTime startDate =
+      DateTime(DateTime.now().year, 1, 1);
+
   DateTime endDate = DateTime.now();
 
   bool loading = false;
+
   List<Map<String, dynamic>> reportRows = [];
+
   String selectedReport = '';
+
+  // Replace with the registered company name
+  // when the company profile connection is available.
+  String companyName = 'Company Name';
 
   final List<String> reportNames = [
     'General Ledger',
@@ -49,6 +63,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     Icons.people,
   ];
 
+  // ------------------------------------------------------------
+  // DATE AND AMOUNT HELPERS
+  // ------------------------------------------------------------
+
   String dateText(DateTime date) {
     return '${date.year}-'
         '${date.month.toString().padLeft(2, '0')}-'
@@ -56,7 +74,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   double amount(dynamic value) {
-    return double.tryParse(value?.toString() ?? '0') ?? 0;
+    return double.tryParse(
+          value?.toString() ?? '0',
+        ) ??
+        0;
   }
 
   String money(dynamic value) {
@@ -66,7 +87,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
   String accountCode(Map<String, dynamic> row) {
     return (row['account_code'] ??
             row['account_id'] ??
-            '').toString();
+            '')
+        .toString();
   }
 
   String accountName(Map<String, dynamic> row) {
@@ -82,7 +104,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
         .toLowerCase();
   }
 
-  bool containsType(Map<String, dynamic> account, List<String> words) {
+  bool containsType(
+    Map<String, dynamic> account,
+    List<String> words,
+  ) {
     final value = accountType(account) +
         ' ' +
         accountName(account).toLowerCase();
@@ -90,31 +115,92 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return words.any((word) => value.contains(word));
   }
 
+  // ------------------------------------------------------------
+  // CALENDAR DATE PICKERS
+  // ------------------------------------------------------------
+
   Future<void> selectStartDate() async {
     final picked = await showDatePicker(
       context: context,
       initialDate: startDate,
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
+      helpText: 'Select Report Start Date',
     );
 
     if (picked != null && mounted) {
-      setState(() => startDate = picked);
+      setState(() {
+        startDate = picked;
+
+        if (endDate.isBefore(startDate)) {
+          endDate = startDate;
+        }
+      });
     }
   }
 
   Future<void> selectEndDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: endDate,
-      firstDate: DateTime(2000),
+      initialDate: endDate.isBefore(startDate)
+          ? startDate
+          : endDate,
+      firstDate: startDate,
       lastDate: DateTime(2100),
+      helpText: 'Select Report End Date',
     );
 
     if (picked != null && mounted) {
-      setState(() => endDate = picked);
+      setState(() {
+        endDate = picked;
+      });
     }
   }
+
+  void selectDailyPeriod() {
+    final today = DateTime.now();
+
+    setState(() {
+      startDate = DateTime(
+        today.year,
+        today.month,
+        today.day,
+      );
+
+      endDate = today;
+    });
+  }
+
+  void selectMonthlyPeriod() {
+    final today = DateTime.now();
+
+    setState(() {
+      startDate = DateTime(
+        today.year,
+        today.month,
+        1,
+      );
+
+      endDate = DateTime(
+        today.year,
+        today.month + 1,
+        0,
+      );
+    });
+  }
+
+  void selectAnnualPeriod() {
+    final today = DateTime.now();
+
+    setState(() {
+      startDate = DateTime(today.year, 1, 1);
+      endDate = DateTime(today.year, 12, 31);
+    });
+  }
+
+  // ------------------------------------------------------------
+  // OPEN REPORT
+  // ------------------------------------------------------------
 
   Future<void> openReport(String name) async {
     setState(() {
@@ -140,46 +226,87 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
       final documents = await db.query(
         'source_documents',
+        where: 'document_date >= ? AND document_date <= ?',
+        whereArgs: [
+          dateText(startDate),
+          dateText(endDate),
+        ],
         orderBy: 'document_date ASC',
       );
 
+      List<Map<String, dynamic>> result = [];
+
       if (name == 'General Ledger') {
-        reportRows = buildGeneralLedger(journals, accounts);
+        result = buildGeneralLedger(
+          journals,
+          accounts,
+        );
       } else if (name == 'Trial Balance') {
-        reportRows = buildTrialBalance(journals, accounts);
+        result = buildTrialBalance(
+          journals,
+          accounts,
+        );
       } else if (name == 'Statement of Financial Position') {
-        reportRows = buildFinancialPosition(journals, accounts);
+        result = buildFinancialPosition(
+          journals,
+          accounts,
+        );
       } else if (name == 'Comprehensive Income Statement') {
-        reportRows = buildIncomeStatement(journals, accounts);
+        result = buildIncomeStatement(
+          journals,
+          accounts,
+        );
       } else if (name == 'Cash Flow Statement') {
-        reportRows = buildCashFlow(journals);
+        result = buildCashFlow(journals);
       } else if (name == 'Statement of Retained Earnings') {
-        reportRows = buildRetainedEarnings(journals, accounts);
+        result = buildRetainedEarnings(
+          journals,
+          accounts,
+        );
       } else if (name == 'VAT Declaration') {
-        reportRows = buildTaxReport(documents, 'vat');
+        result = buildTaxReport(documents, 'vat');
       } else if (name == 'VAT Audit Report') {
-        reportRows = buildTaxReport(documents, 'vat');
+        result = buildTaxReport(documents, 'vat');
       } else if (name == 'WHT Audit Report') {
-        reportRows = buildTaxReport(documents, 'wht');
+        result = buildTaxReport(documents, 'wht');
       } else if (name == 'General Audit Report') {
-        reportRows = buildGeneralAudit(journals, documents);
+        result = buildGeneralAudit(
+          journals,
+          documents,
+        );
       } else if (name == 'Payroll Registration Sheet') {
-        reportRows = await buildPayrollReport(db);
+        result = await buildPayrollReport(db);
       } else if (name == 'Financial Reports Export (PDF/Excel)') {
-        reportRows = buildTrialBalance(journals, accounts);
+        result = buildTrialBalance(
+          journals,
+          accounts,
+        );
+      }
+
+      if (mounted) {
+        setState(() {
+          reportRows = result;
+          loading = false;
+        });
       }
     } catch (e) {
       if (mounted) {
+        setState(() {
+          loading = false;
+        });
+
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Report Error: $e')),
+          SnackBar(
+            content: Text('Report Error: $e'),
+          ),
         );
       }
     }
-
-    if (mounted) {
-      setState(() => loading = false);
-    }
   }
+
+  // ------------------------------------------------------------
+  // GENERAL LEDGER
+  // ------------------------------------------------------------
 
   List<Map<String, dynamic>> buildGeneralLedger(
     List<Map<String, dynamic>> journals,
@@ -197,6 +324,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return journals.map((row) {
       final debit = amount(row['debit']);
       final credit = amount(row['credit']);
+
       balance += debit - credit;
 
       final code = accountCode(row);
@@ -206,7 +334,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         'Account Code': code,
         'Account Name': names[code] ?? code,
         'Reference': row['reference_no'] ??
-            row['reference'] ?? '',
+            row['reference'] ??
+            '',
         'Description': row['description'] ?? '',
         'Debit': money(debit),
         'Credit': money(credit),
@@ -214,6 +343,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
       };
     }).toList();
   }
+
+  // ------------------------------------------------------------
+  // TRIAL BALANCE
+  // ------------------------------------------------------------
 
   List<Map<String, dynamic>> buildTrialBalance(
     List<Map<String, dynamic>> journals,
@@ -223,24 +356,34 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     for (final row in journals) {
       final code = accountCode(row);
+
       if (code.isEmpty) continue;
 
       totals.putIfAbsent(
         code,
-        () => {'debit': 0, 'credit': 0},
+        () => {
+          'debit': 0,
+          'credit': 0,
+        },
       );
 
       totals[code]!['debit'] =
-          totals[code]!['debit']! + amount(row['debit']);
+          totals[code]!['debit']! +
+              amount(row['debit']);
 
       totals[code]!['credit'] =
-          totals[code]!['credit']! + amount(row['credit']);
+          totals[code]!['credit']! +
+              amount(row['credit']);
     }
 
     return accounts.map((account) {
       final code = (account['code'] ?? '').toString();
+
       final total = totals[code] ??
-          {'debit': 0.0, 'credit': 0.0};
+          {
+            'debit': 0.0,
+            'credit': 0.0,
+          };
 
       final debit = total['debit']!;
       final credit = total['credit']!;
@@ -248,13 +391,22 @@ class _ReportsScreenState extends State<ReportsScreen> {
       return {
         'Account Code': code,
         'Account Name': accountName(account),
-        'Debit': money(debit > credit ? debit - credit : 0),
-        'Credit': money(credit > debit ? credit - debit : 0),
+        'Debit': money(
+          debit > credit ? debit - credit : 0,
+        ),
+        'Credit': money(
+          credit > debit ? credit - debit : 0,
+        ),
       };
-    }).where((row) =>
-        amount(row['Debit']) != 0 ||
-        amount(row['Credit']) != 0).toList();
+    }).where((row) {
+      return amount(row['Debit']) != 0 ||
+          amount(row['Credit']) != 0;
+    }).toList();
   }
+
+  // ------------------------------------------------------------
+  // STATEMENT OF FINANCIAL POSITION
+  // ------------------------------------------------------------
 
   List<Map<String, dynamic>> buildFinancialPosition(
     List<Map<String, dynamic>> journals,
@@ -279,7 +431,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
         }
       }
 
-      final type = accountType(account);
       final name = accountName(account);
 
       if (containsType(account, ['asset'])) {
@@ -339,6 +490,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return result;
   }
 
+  // ------------------------------------------------------------
+  // COMPREHENSIVE INCOME STATEMENT
+  // ------------------------------------------------------------
+
   List<Map<String, dynamic>> buildIncomeStatement(
     List<Map<String, dynamic>> journals,
     List<Map<String, dynamic>> accounts,
@@ -349,11 +504,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
     double expenses = 0;
 
     for (final account in accounts) {
-      if (containsType(account, ['revenue', 'income'])) {
-        final code = (account['code'] ?? '').toString();
-        double debit = 0;
-        double credit = 0;
+      final code = (account['code'] ?? '').toString();
 
+      double debit = 0;
+      double credit = 0;
+
+      if (containsType(account, ['revenue', 'income'])) {
         for (final row in journals) {
           if (accountCode(row) == code) {
             debit += amount(row['debit']);
@@ -372,9 +528,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
       }
 
       if (containsType(account, ['expense', 'cost'])) {
-        final code = (account['code'] ?? '').toString();
-        double debit = 0;
-        double credit = 0;
+        debit = 0;
+        credit = 0;
 
         for (final row in journals) {
           if (accountCode(row) == code) {
@@ -414,35 +569,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     return result;
   }
-    List<Map<String, dynamic>> buildCashFlow(
-    List<Map<String, dynamic>> journals,
-  ) {
-    double cashIn = 0;
-    double cashOut = 0;
 
-    for (final row in journals) {
-      final description =
-          (row['description'] ?? '').toString().toLowerCase();
-
-      final code = accountCode(row);
-
-      if (code.startsWith('1') ||
-          description.contains('cash') ||
-          description.contains('bank')) {
-        cashIn += amount(row['debit']);
-        cashOut += amount(row['credit']);
-      }
-    }
-
-    return [
-      {'Description': 'Cash Inflows', 'Amount': money(cashIn)},
-      {'Description': 'Cash Outflows', 'Amount': money(cashOut)},
-      {
-        'Description': 'Net Cash Movement',
-        'Amount': money(cashIn - cashOut),
-      },
-    ];
-  }
+  // ------------------------------------------------------------
+  // STATEMENT OF RETAINED EARNINGS
+  // ------------------------------------------------------------
 
   List<Map<String, dynamic>> buildRetainedEarnings(
     List<Map<String, dynamic>> journals,
@@ -497,6 +627,54 @@ class _ReportsScreenState extends State<ReportsScreen> {
     ];
   }
 
+  // ============================================================
+  // END OF PART 1
+  // PART 2 CONTINUES BELOW THIS LINE
+  // ============================================================
+    // ============================================================
+  // CASH FLOW STATEMENT
+  // ============================================================
+
+  List<Map<String, dynamic>> buildCashFlow(
+    List<Map<String, dynamic>> journals,
+  ) {
+    double cashIn = 0;
+    double cashOut = 0;
+
+    for (final row in journals) {
+      final description =
+          (row['description'] ?? '').toString().toLowerCase();
+
+      final code = accountCode(row);
+
+      if (code.startsWith('1') ||
+          description.contains('cash') ||
+          description.contains('bank')) {
+        cashIn += amount(row['debit']);
+        cashOut += amount(row['credit']);
+      }
+    }
+
+    return [
+      {
+        'Description': 'Cash Inflows',
+        'Amount': money(cashIn),
+      },
+      {
+        'Description': 'Cash Outflows',
+        'Amount': money(cashOut),
+      },
+      {
+        'Description': 'Net Cash Movement',
+        'Amount': money(cashIn - cashOut),
+      },
+    ];
+  }
+
+  // ============================================================
+  // VAT AND WHT REPORT
+  // ============================================================
+
   List<Map<String, dynamic>> buildTaxReport(
     List<Map<String, dynamic>> documents,
     String type,
@@ -534,6 +712,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     return result;
   }
+
+  // ============================================================
+  // GENERAL AUDIT REPORT
+  // ============================================================
 
   List<Map<String, dynamic>> buildGeneralAudit(
     List<Map<String, dynamic>> journals,
@@ -577,6 +759,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     ];
   }
 
+  // ============================================================
+  // PAYROLL REGISTRATION SHEET
+  // ============================================================
+
   Future<List<Map<String, dynamic>>> buildPayrollReport(
     dynamic db,
   ) async {
@@ -597,10 +783,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }).toList();
   }
 
+  // ============================================================
+  // EXCEL COMPATIBLE CSV EXPORT
+  // ============================================================
+
   Future<void> exportExcelCompatibleCSV() async {
     if (reportRows.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No report data to export.')),
+        const SnackBar(
+          content: Text('No report data to export.'),
+        ),
       );
       return;
     }
@@ -615,13 +807,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final lines = <String>[
       columns.map(escapeCSV).join(','),
       ...reportRows.map(
-        (row) => columns.map((key) => escapeCSV(row[key])).join(','),
+        (row) => columns.map(
+          (key) => escapeCSV(row[key]),
+        ).join(','),
       ),
     ];
 
     final csv = lines.join('\n');
 
-    await Clipboard.setData(ClipboardData(text: csv));
+    await Clipboard.setData(
+      ClipboardData(text: csv),
+    );
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -634,8 +830,87 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
+  // ============================================================
+  // REPORT HEADER
+  // ============================================================
+
+  Widget buildReportHeader() {
+    return Card(
+      elevation: 2,
+      margin: const EdgeInsets.symmetric(
+        horizontal: 10,
+        vertical: 6,
+      ),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            Text(
+              companyName.toUpperCase(),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1,
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            Text(
+              selectedReport.toUpperCase(),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            Text(
+              '${dateText(startDate)}  TO  ${dateText(endDate)}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+
+            const SizedBox(height: 4),
+
+            Text(
+              'Month: ${startDate.month} / Year: ${startDate.year}',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.grey.shade700,
+              ),
+            ),
+
+            const Divider(),
+
+            const Text(
+              'AF Training Accounting & Tax Reporting System',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // REPORT PERIOD SELECTOR
+  // ============================================================
+
   Widget buildDateSelector() {
     return Card(
+      elevation: 2,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -647,29 +922,84 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 fontSize: 16,
               ),
             ),
+
             const SizedBox(height: 12),
+
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
+                  child: OutlinedButton.icon(
                     onPressed: selectStartDate,
-                    child: Text('From\n${dateText(startDate)}'),
+                    icon: const Icon(Icons.calendar_month),
+                    label: Text(
+                      'From\n${dateText(startDate)}',
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                 ),
+
                 const SizedBox(width: 8),
+
                 Expanded(
-                  child: OutlinedButton(
+                  child: OutlinedButton.icon(
                     onPressed: selectEndDate,
-                    child: Text('To\n${dateText(endDate)}'),
+                    icon: const Icon(Icons.calendar_month),
+                    label: Text(
+                      'To\n${dateText(endDate)}',
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                 ),
               ],
+            ),
+
+            const SizedBox(height: 10),
+
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton(
+                  onPressed: selectDailyPeriod,
+                  child: const Text('Daily'),
+                ),
+
+                OutlinedButton(
+                  onPressed: selectMonthlyPeriod,
+                  child: const Text('Monthly'),
+                ),
+
+                OutlinedButton(
+                  onPressed: selectAnnualPeriod,
+                  child: const Text('Annual'),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 8),
+
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  if (selectedReport.isNotEmpty) {
+                    openReport(selectedReport);
+                  }
+                },
+                icon: const Icon(Icons.refresh),
+                label: const Text('Update Report'),
+              ),
             ),
           ],
         ),
       ),
     );
   }
+
+  // ============================================================
+  // REPORT MENU
+  // ============================================================
 
   Widget buildReportMenu() {
     return ListView.builder(
@@ -693,13 +1023,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 fontSize: 14,
               ),
             ),
-            trailing: const Icon(Icons.arrow_forward_ios),
+            trailing: const Icon(
+              Icons.arrow_forward_ios,
+              size: 16,
+            ),
             onTap: () => openReport(reportNames[index]),
           ),
         );
       },
     );
   }
+
+  // ============================================================
+  // REPORT DETAILS
+  // ============================================================
 
   Widget buildReportDetails() {
     if (loading) {
@@ -752,6 +1089,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
+  // ============================================================
+  // MAIN SCREEN
+  // ============================================================
+
   @override
   Widget build(BuildContext context) {
     final showingReport = selectedReport.isNotEmpty;
@@ -759,7 +1100,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          showingReport ? selectedReport : 'AF Training Reports',
+          showingReport
+              ? selectedReport
+              : 'AF Training Reports',
         ),
         backgroundColor: Colors.blue.shade900,
         foregroundColor: Colors.white,
@@ -772,26 +1115,25 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ),
         ],
       ),
+
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(10),
             child: buildDateSelector(),
           ),
-          if (showingReport)
+
+          if (showingReport) ...[
+            buildReportHeader(),
+
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+              ),
               child: Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      selectedReport,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ),
+                  const Spacer(),
+
                   TextButton.icon(
                     onPressed: () {
                       setState(() {
@@ -805,6 +1147,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ],
               ),
             ),
+          ],
+
           Expanded(
             child: showingReport
                 ? buildReportDetails()
