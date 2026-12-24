@@ -305,9 +305,9 @@ class DatabaseHelper {
   // PART 2: BUSINESS, SALES, PURCHASES, VAT AND PAYROLL
   // =====================================================
 
-  Future<void> _createNewSystemTables(Database db) async 
+    Future<void> _createNewSystemTables(Database db) async {
     await _createFinalSystemTables(db);
-  {
+    }
     // BRANCHES
     await db.execute('''
       CREATE TABLE IF NOT EXISTS branches (
