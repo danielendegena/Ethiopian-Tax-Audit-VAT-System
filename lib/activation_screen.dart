@@ -187,7 +187,6 @@ class _ActivationScreenState extends State<ActivationScreen> {
                   color: Color(0xFF123B65),
                 ),
               ),
-
               const Text(
                 'License Activation System',
                 style: TextStyle(
@@ -195,7 +194,6 @@ class _ActivationScreenState extends State<ActivationScreen> {
                   color: Colors.grey,
                 ),
               ),
-
               const SizedBox(height: 30),
 
               buildField(
