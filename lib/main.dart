@@ -543,9 +543,8 @@ class _MainDashboardScreenState
       case 1:
         page = const SalesScreen();
         break;
-
       case 2:
-        page = const PurchasesScreen();
+        page = PurchasesScreen();
         break;
 
       case 3:
@@ -563,7 +562,7 @@ class _MainDashboardScreenState
       case 6:
       case 7:
       case 8:
-        page = const ReportsScreen();
+        page = ReportsScreen();
         break;
 
       case 9:
