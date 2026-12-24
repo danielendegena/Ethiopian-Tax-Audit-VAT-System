@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-// Existing application screens
 import 'sales_screen.dart';
 import 'purchases_screen.dart';
 import 'maintain_screen.dart';
@@ -9,6 +8,7 @@ import 'accounting_tasks_screen.dart';
 import 'reports_screen.dart';
 import 'report_center_screen.dart';
 import 'activation_screen.dart';
+import 'database_helper.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,7 +25,7 @@ class AccountingApplication extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'ET_Tax_VAT_Accounting_System',
+      title: 'AF Training',
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
@@ -33,16 +33,108 @@ class AccountingApplication extends StatelessWidget {
           primary: primary,
           secondary: accent,
         ),
-        scaffoldBackgroundColor: const Color(0xFFF3F5F8),
+        scaffoldBackgroundColor:
+            const Color(0xFFF3F5F8),
         appBarTheme: const AppBarTheme(
           backgroundColor: primary,
           foregroundColor: Colors.white,
         ),
       ),
-      home: const MainDashboardScreen(),
+      home: const StartupGateScreen(),
     );
   }
 }
+
+// ==========================================
+// STARTUP ACTIVATION GATE
+// ==========================================
+
+class StartupGateScreen extends StatefulWidget {
+  const StartupGateScreen({super.key});
+
+  @override
+  State<StartupGateScreen> createState() =>
+      _StartupGateScreenState();
+}
+
+class _StartupGateScreenState
+    extends State<StartupGateScreen> {
+
+  final DatabaseHelper dbHelper =
+      DatabaseHelper.instance;
+
+  bool? activated;
+
+  @override
+  void initState() {
+    super.initState();
+    checkActivation();
+  }
+
+  Future<void> checkActivation() async {
+    try {
+      final result = await dbHelper.isActivated();
+
+      if (!mounted) return;
+
+      setState(() {
+        activated = result;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        activated = false;
+      });
+    }
+  }
+
+  void onActivationCompleted() {
+    if (!mounted) return;
+
+    setState(() {
+      activated = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+
+    if (activated == null) {
+      return const Scaffold(
+        backgroundColor: Color(0xFFF3F5F8),
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 18),
+              Text(
+                'Checking AF Training License...',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (activated == true) {
+      return const MainDashboardScreen();
+    }
+
+    return ActivationScreen(
+      onActivated: onActivationCompleted,
+    );
+  }
+}
+
+// ==========================================
+// DASHBOARD MENU MODEL
+// ==========================================
 
 class _MenuItem {
   final String title;
@@ -50,6 +142,10 @@ class _MenuItem {
 
   const _MenuItem(this.title, this.icon);
 }
+
+// ==========================================
+// MAIN DASHBOARD
+// ==========================================
 
 class MainDashboardScreen extends StatefulWidget {
   const MainDashboardScreen({super.key});
@@ -79,8 +175,7 @@ class _MainDashboardScreenState
     _MenuItem('Audit Reports', Icons.fact_check),
     _MenuItem('Report Center', Icons.analytics),
   ];
-
-  void _selectPage(int index) {
+    void _selectPage(int index) {
     if (index < 0 || index >= menuItems.length) return;
 
     setState(() {
@@ -132,9 +227,7 @@ class _MainDashboardScreenState
               ],
             ),
           ),
-
           const Divider(color: Colors.white24),
-
           Expanded(
             child: ListView.builder(
               itemCount: menuItems.length,
@@ -172,9 +265,7 @@ class _MainDashboardScreenState
               },
             ),
           ),
-
           const Divider(color: Colors.white24),
-
           const Padding(
             padding: EdgeInsets.all(14),
             child: Text(
@@ -236,9 +327,7 @@ class _MainDashboardScreenState
               color: primary,
             ),
           ),
-
           const SizedBox(height: 8),
-
           const Text(
             'Accounting, Tax Audit, VAT and Payroll Management',
             style: TextStyle(
@@ -246,9 +335,7 @@ class _MainDashboardScreenState
               fontSize: 13,
             ),
           ),
-
           const SizedBox(height: 22),
-
           Wrap(
             spacing: 12,
             runSpacing: 12,
@@ -279,9 +366,7 @@ class _MainDashboardScreenState
               ),
             ],
           ),
-
           const SizedBox(height: 28),
-
           const Text(
             'Accounting Activities',
             style: TextStyle(
@@ -289,29 +374,51 @@ class _MainDashboardScreenState
               fontWeight: FontWeight.bold,
             ),
           ),
-
           const SizedBox(height: 14),
-
           GridView.count(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             crossAxisCount:
-                MediaQuery.of(context).size.width > 850 ? 3 : 2,
+                MediaQuery.of(context).size.width > 850
+                    ? 3
+                    : 2,
             crossAxisSpacing: 12,
             mainAxisSpacing: 12,
             childAspectRatio: 2.2,
             children: [
-              _activity('General Ledger', Icons.menu_book, 5),
-              _activity('Accounts Payable', Icons.payments, 2),
-              _activity('Accounts Receivable', Icons.account_balance, 1),
-              _activity('Financial Statements', Icons.assessment, 6),
-              _activity('VAT Declaration', Icons.receipt_long, 7),
-              _activity('Tax Audit Report', Icons.fact_check, 8),
+              _activity(
+                'General Ledger',
+                Icons.menu_book,
+                5,
+              ),
+              _activity(
+                'Accounts Payable',
+                Icons.payments,
+                2,
+              ),
+              _activity(
+                'Accounts Receivable',
+                Icons.account_balance,
+                1,
+              ),
+              _activity(
+                'Financial Statements',
+                Icons.assessment,
+                6,
+              ),
+              _activity(
+                'VAT Declaration',
+                Icons.receipt_long,
+                7,
+              ),
+              _activity(
+                'Tax Audit Report',
+                Icons.fact_check,
+                8,
+              ),
             ],
           ),
-
           const SizedBox(height: 20),
-
           const Text(
             'Other Modules',
             style: TextStyle(
@@ -319,28 +426,41 @@ class _MainDashboardScreenState
               fontWeight: FontWeight.bold,
             ),
           ),
-
           const SizedBox(height: 12),
-
           GridView.count(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             crossAxisCount:
-                MediaQuery.of(context).size.width > 850 ? 3 : 2,
+                MediaQuery.of(context).size.width > 850
+                    ? 3
+                    : 2,
             crossAxisSpacing: 12,
             mainAxisSpacing: 12,
             childAspectRatio: 2.2,
             children: [
-              _activity('Payroll Management', Icons.people, 4),
-              _activity('Accounting Tasks', Icons.calculate, 5),
-              _activity('Report Center', Icons.analytics, 9),
+              _activity(
+                'Payroll Management',
+                Icons.people,
+                4,
+              ),
+              _activity(
+                'Accounting Tasks',
+                Icons.calculate,
+                5,
+              ),
+              _activity(
+                'Report Center',
+                Icons.analytics,
+                9,
+              ),
             ],
           ),
         ],
       ),
     );
   }
-    Widget _summary(
+
+  Widget _summary(
     String title,
     String value,
     IconData icon,
@@ -362,7 +482,9 @@ class _MainDashboardScreenState
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(color: Colors.grey),
+                      style: const TextStyle(
+                        color: Colors.grey,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -414,8 +536,7 @@ class _MainDashboardScreenState
       ),
     );
   }
-
-  Widget _buildWorkspace() {
+    Widget _buildWorkspace() {
     Widget page;
 
     switch (selectedIndex) {
@@ -505,7 +626,6 @@ class _MainDashboardScreenState
                     'AF Training Accounting',
                   ),
                 ),
-
           drawer: desktop
               ? null
               : Drawer(
@@ -513,22 +633,18 @@ class _MainDashboardScreenState
                     child: _buildSidebar(),
                   ),
                 ),
-
           body: Row(
             children: [
               if (desktop) _buildSidebar(),
-
               Expanded(
                 child: Column(
                   children: [
                     if (desktop) _buildTopBar(),
-
                     Expanded(
                       child: selectedIndex == 0
                           ? _buildDashboard()
                           : _buildWorkspace(),
                     ),
-
                     _buildStatusBar(),
                   ],
                 ),
