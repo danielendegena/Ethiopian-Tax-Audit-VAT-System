@@ -22,7 +22,7 @@ class DatabaseHelper {
 
     return openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -39,6 +39,10 @@ class DatabaseHelper {
   ) async {
     if (oldVersion < 2) {
       await _createAdditionalTables(db);
+    }
+
+    if (oldVersion < 3) {
+      await _createActivationTable(db);
     }
   }
 
@@ -157,6 +161,7 @@ class DatabaseHelper {
     ''');
 
     await _createAdditionalTables(db);
+    await _createActivationTable(db);
   }
 
   Future<void> _createAdditionalTables(Database db) async {
@@ -176,6 +181,22 @@ class DatabaseHelper {
     ''');
   }
 
+  // ACTIVATION TABLE
+  Future<void> _createActivationTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS activation (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        license_key TEXT NOT NULL,
+        customer_name TEXT,
+        device_id TEXT NOT NULL,
+        activated_at TEXT NOT NULL,
+        expires_at TEXT,
+        status TEXT NOT NULL DEFAULT 'active'
+      )
+    ''');
+  }
+  
+  // SAVE SOURCE DOCUMENT
   Future<int> saveSourceDocument({
     required String sourceType,
     required String referenceNo,
@@ -201,6 +222,7 @@ class DatabaseHelper {
     });
   }
 
+  // POST JOURNAL LINE
   Future<int> postJournalLine({
     required String date,
     String? reference,
@@ -226,7 +248,8 @@ class DatabaseHelper {
       'source_type': sourceType,
     });
   }
-  
+
+  // JOURNAL REPORT
   Future<List<Map<String, dynamic>>> getJournalReportRows({
     required String startDate,
     required String endDate,
@@ -241,6 +264,7 @@ class DatabaseHelper {
     );
   }
 
+  // GET SOURCE DOCUMENTS
   Future<List<Map<String, dynamic>>> getSourceDocuments({
     String? sourceType,
   }) async {
@@ -261,10 +285,113 @@ class DatabaseHelper {
     );
   }
 
-  Future<void> closeDatabase() async {
-    if (_database != null) {
-      await _database!.close();
-      _database = null;
+  // SAVE ACTIVATION
+  Future<int> saveActivation({
+    required String licenseKey,
+    required String deviceId,
+    String? customerName,
+    String? expiresAt,
+  }) async {
+    final db = await database;
+
+    return db.insert(
+      'activation',
+      {
+        'id': 1,
+        'license_key': licenseKey,
+        'customer_name': customerName,
+        'device_id': deviceId,
+        'activated_at': DateTime.now().toIso8601String(),
+        'expires_at': expiresAt,
+        'status': 'active',
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  // GET ACTIVATION
+  Future<Map<String, dynamic>?> getActivation() async {
+    final db = await database;
+
+    final result = await db.query(
+      'activation',
+      where: 'id = ?',
+      whereArgs: [1],
+      limit: 1,
+    );
+
+    if (result.isEmpty) return null;
+
+    return result.first;
+  }
+
+  // CHECK ACTIVATION STATUS
+  Future<bool> isActivated() async {
+    final activation = await getActivation();
+
+    if (activation == null) return false;
+
+    return await validateLicense(
+      licenseKey: activation['license_key'].toString(),
+      deviceId: activation['device_id'].toString(),
+    );
+  }
+
+  // VALIDATE LICENSE
+  Future<bool> validateLicense({
+    required String licenseKey,
+    required String deviceId,
+  }) async {
+    final activation = await getActivation();
+
+    if (activation == null) return false;
+
+    if (activation['status'] != 'active') return false;
+
+    if (activation['license_key'] != licenseKey) {
+      return false;
     }
+
+    if (activation['device_id'] != deviceId) {
+      return false;
+    }
+
+    final expiresAt = activation['expires_at'];
+
+    if (expiresAt != null && expiresAt.toString().isNotEmpty) {
+      final expiryDate = DateTime.tryParse(expiresAt.toString());
+
+      if (expiryDate == null) return false;
+
+      if (DateTime.now().isAfter(expiryDate)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  // DEACTIVATE LICENSE
+  Future<int> deactivateLicense() async {
+    final db = await database;
+
+    return db.update(
+      'activation',
+      {'status': 'inactive'},
+      where: 'id = ?',
+      whereArgs: [1],
+    );
+  }
+
+  // DELETE ACTIVATION RECORD
+  // Use only when a complete license reset is authorized.
+  Future<int> deleteActivation() async {
+    final db = await database;
+
+    return db.delete(
+      'activation',
+      where: 'id = ?',
+      whereArgs: [1],
+    );
   }
 }
