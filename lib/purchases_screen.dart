@@ -305,7 +305,6 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
               ),
 
               const SizedBox(height: 20),
-
               SizedBox(
                 width: double.infinity,
                 height: 52,
