@@ -70,7 +70,6 @@ class DatabaseHelper {
         balance REAL DEFAULT 0
       )
     ''');
-
     await db.execute('''
       CREATE TABLE IF NOT EXISTS parties (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -84,7 +83,6 @@ class DatabaseHelper {
         balance REAL DEFAULT 0
       )
     ''');
-
     await db.execute('''
       CREATE TABLE IF NOT EXISTS inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
