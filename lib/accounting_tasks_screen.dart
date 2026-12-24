@@ -65,7 +65,6 @@ class _AccountingTasksScreenState
         ORDER BY j.date DESC, j.id DESC
         LIMIT 10
       ''');
-
       if (!mounted) return;
 
       setState(() {
@@ -80,7 +79,6 @@ class _AccountingTasksScreenState
       _message('Could not load accounting data: $e');
     }
   }
-
   void _message(String message) {
     if (!mounted) return;
 
