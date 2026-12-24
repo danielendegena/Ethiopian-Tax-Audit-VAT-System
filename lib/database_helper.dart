@@ -290,8 +290,7 @@ class DatabaseHelper {
         orderBy: 'id DESC',
       );
     }
-
-    return db.query(
+      return db.query(
       'source_documents',
       where: 'source_type = ?',
       whereArgs: [sourceType],
@@ -305,9 +304,9 @@ class DatabaseHelper {
   // PART 2: BUSINESS, SALES, PURCHASES, VAT AND PAYROLL
   // =====================================================
 
-    Future<void> _createNewSystemTables(Database db) async {
+  Future<void> _createNewSystemTables(Database db) async {
     await _createFinalSystemTables(db);
-    }
+
     // BRANCHES
     await db.execute('''
       CREATE TABLE IF NOT EXISTS branches (
@@ -511,7 +510,7 @@ class DatabaseHelper {
   // PART 3: ACCOUNTING, AUDIT, RECEIPTS AND REPORTS
   // =====================================================
 
-  Future<void> _createFinalSystemTables(Database db) async {
+    Future<void> _createFinalSystemTables(Database db) async {
 
     // ACCOUNTING TASKS
     await db.execute('''
