@@ -1,6 +1,6 @@
 
 import 'package:flutter/material.dart';
-import 'report_screen.dart';
+import 'reports_screen.dart';
 
 class ReportCenterScreen extends StatelessWidget {
   const ReportCenterScreen({super.key});
@@ -162,7 +162,7 @@ class ReportCenterScreen extends StatelessWidget {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => ReportScreen(
+            builder: (_) => ReportsScreens(
               reportTitle: report['title'] as String,
             ),
           ),
