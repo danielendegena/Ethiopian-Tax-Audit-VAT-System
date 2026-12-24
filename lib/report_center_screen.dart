@@ -151,8 +151,7 @@ class ReportCenterScreen extends StatelessWidget {
       ),
     );
   }
-  
-  Widget _buildReportCard(
+    Widget _buildReportCard(
     BuildContext context,
     Map<String, dynamic> report,
   ) {
@@ -162,9 +161,7 @@ class ReportCenterScreen extends StatelessWidget {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => ReportsScreen( (s
-              reportTitle: report['title'] as String,
-            ),
+            builder: (_) => ReportsScreen(),
           ),
         );
       },
