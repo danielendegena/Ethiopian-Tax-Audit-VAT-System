@@ -162,7 +162,7 @@ class ReportCenterScreen extends StatelessWidget {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => ReportsScreens(
+            builder: (_) => ReportsScreen( (s
               reportTitle: report['title'] as String,
             ),
           ),
