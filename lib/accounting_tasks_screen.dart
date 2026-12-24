@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 import 'database_helper.dart';
 
-/// AF Training - Accounting Tasks Screen
+/// ET_Tax_VAT_Accounting_System - Accounting Tasks Screen
 /// Uses the existing accounts and journal_entries tables.
 class AccountingTasksScreen extends StatefulWidget {
   const AccountingTasksScreen({super.key});
