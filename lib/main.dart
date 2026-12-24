@@ -538,37 +538,30 @@ class _MainDashboardScreenState
   }
     Widget _buildWorkspace() {
     Widget page;
-
     switch (selectedIndex) {
       case 1:
         page = const SalesScreen();
         break;
       case 2:
-        page = PurchasesScreen();
+       page = const PurchaseScreen();
         break;
-
       case 3:
         page = const MaintainScreen();
         break;
-
       case 4:
         page = const PayrollScreen();
         break;
-
       case 5:
         page = const AccountingTasksScreen();
         break;
-
       case 6:
       case 7:
       case 8:
         page = ReportsScreen();
         break;
-
       case 9:
         page = const ReportCenterScreen();
         break;
-
       default:
         page = const Center(
           child: Text('Module not available'),
