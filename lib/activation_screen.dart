@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'database_helper.dart';
 
 class ActivationScreen extends StatefulWidget {
-  final VoidCallback onActivated;
+  final VoidCallback? onActivated;
 
   const ActivationScreen({
     super.key,
-    required this.onActivated,
+    this.onActivated,
   });
 
   @override
@@ -15,159 +16,140 @@ class ActivationScreen extends StatefulWidget {
 }
 
 class _ActivationScreenState extends State<ActivationScreen> {
-  final _formKey = GlobalKey<FormState>();
+  final DatabaseHelper dbHelper = DatabaseHelper.instance;
 
-  final TextEditingController _customerController =
+  final TextEditingController customerController =
       TextEditingController();
 
-  final TextEditingController _licenseController =
+  final TextEditingController numberController =
       TextEditingController();
 
-  final TextEditingController _deviceController =
+  final TextEditingController codeController =
       TextEditingController();
 
-  bool _isLoading = false;
-  bool _isChecking = true;
-  bool _obscureLicense = true;
+  final TextEditingController deviceController =
+      TextEditingController();
 
-  String _statusMessage = 'Checking activation status...';
+  bool isLoading = false;
+  bool isActivated = false;
+  bool obscureCode = true;
 
-  @override
-  void initState() {
-    super.initState();
-    _checkExistingActivation();
+  String message = '';
+
+  // Previous AF Training activation formula
+  int generateActivationCode(String number) {
+    final value = int.parse(number);
+    return (value * 7) + 202612;
   }
 
-  @override
-  void dispose() {
-    _customerController.dispose();
-    _licenseController.dispose();
-    _deviceController.dispose();
-    super.dispose();
-  }
-
-  // CHECK EXISTING ACTIVATION
-  Future<void> _checkExistingActivation() async {
-    try {
-      final activation =
-          await DatabaseHelper.instance.getActivation();
-
-      if (activation != null) {
-        final valid =
-            await DatabaseHelper.instance.validateLicense(
-          licenseKey:
-              activation['license_key'].toString(),
-          deviceId:
-              activation['device_id'].toString(),
-        );
-
-        if (!mounted) return;
-
-        if (valid) {
-          widget.onActivated();
-          return;
-        }
-      }
-
-      if (!mounted) return;
-
+  Future<void> activateLicense() async {
+    if (customerController.text.trim().isEmpty ||
+        numberController.text.trim().isEmpty ||
+        codeController.text.trim().isEmpty ||
+        deviceController.text.trim().isEmpty) {
       setState(() {
-        _isChecking = false;
-        _statusMessage =
-            'Your application requires activation.';
+        message = 'Please complete all fields.';
       });
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _isChecking = false;
-        _statusMessage =
-            'Unable to check activation. Please try again.';
-      });
+      return;
     }
-  }
 
-  // ACTIVATE APPLICATION
-  Future<void> _activateApplication() async {
-    if (!_formKey.currentState!.validate()) return;
+    final number = numberController.text.trim();
+
+    if (number.length != 9 ||
+        int.tryParse(number) == null) {
+      setState(() {
+        message = 'Activation number must contain 9 digits.';
+      });
+      return;
+    }
 
     setState(() {
-      _isLoading = true;
+      isLoading = true;
+      message = '';
     });
 
     try {
-      await DatabaseHelper.instance.saveActivation(
-        licenseKey: _licenseController.text.trim(),
-        deviceId: _deviceController.text.trim(),
-        customerName: _customerController.text.trim(),
+      final expectedCode =
+          generateActivationCode(number).toString();
+
+      final enteredCode = codeController.text.trim();
+
+      if (enteredCode != expectedCode) {
+        setState(() {
+          message = 'Invalid Activation Code.';
+          isLoading = false;
+        });
+        return;
+      }
+
+      await dbHelper.saveActivation(
+        licenseKey: enteredCode,
+        deviceId: deviceController.text.trim(),
+        customerName: customerController.text.trim(),
       );
 
-      final isValid =
-          await DatabaseHelper.instance.isActivated();
+      final valid = await dbHelper.validateLicense(
+        licenseKey: enteredCode,
+        deviceId: deviceController.text.trim(),
+      );
 
-      if (!mounted) return;
+      if (!valid) {
+        setState(() {
+          message = 'Activation verification failed.';
+          isLoading = false;
+        });
+        return;
+      }
 
-      if (isValid) {
-        _showMessage(
-          'AF Training activated successfully.',
-          Colors.green,
-        );
+      setState(() {
+        isActivated = true;
+        message = 'AF Training successfully activated!';
+        isLoading = false;
+      });
 
-        await Future.delayed(
-          const Duration(milliseconds: 700),
-        );
-
-        if (!mounted) return;
-
-        widget.onActivated();
-      } else {
-        await DatabaseHelper.instance.deactivateLicense();
-
-        _showMessage(
-          'License validation failed.',
-          Colors.red,
-        );
+      if (widget.onActivated != null) {
+        widget.onActivated!();
       }
     } catch (e) {
-      if (!mounted) return;
-
-      _showMessage(
-        'Activation failed. Please try again.',
-        Colors.red,
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
+      setState(() {
+        message = 'Activation error: $e';
+        isLoading = false;
+      });
     }
   }
-
-  void _showMessage(String message, Color color) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: color,
-      ),
-    );
+    @override
+  void dispose() {
+    customerController.dispose();
+    numberController.dispose();
+    codeController.dispose();
+    deviceController.dispose();
+    super.dispose();
   }
-  
-  // TEXT FIELD DECORATION
-  InputDecoration _inputDecoration(
-    String label,
-    IconData icon,
-  ) {
-    return InputDecoration(
-      labelText: label,
-      prefixIcon: Icon(icon),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
-      filled: true,
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 16,
+
+  Widget buildField({
+    required String label,
+    required TextEditingController controller,
+    bool numberOnly = false,
+    bool obscure = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: TextField(
+        controller: controller,
+        obscureText: obscure,
+        keyboardType: numberOnly
+            ? TextInputType.number
+            : TextInputType.text,
+        inputFormatters: numberOnly
+            ? [FilteringTextInputFormatter.digitsOnly]
+            : null,
+        decoration: InputDecoration(
+          labelText: label,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          prefixIcon: const Icon(Icons.vpn_key),
+        ),
       ),
     );
   }
@@ -176,226 +158,138 @@ class _ActivationScreenState extends State<ActivationScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF3F5F9),
+      appBar: AppBar(
+        title: const Text('AF Training Activation'),
+        backgroundColor: const Color(0xFF123B65),
+        foregroundColor: Colors.white,
+        centerTitle: true,
+      ),
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: 450,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            children: [
+              const SizedBox(height: 20),
+
+              const Icon(
+                Icons.verified_user,
+                size: 85,
+                color: Color(0xFF123B65),
               ),
-              child: Card(
-                elevation: 5,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
+
+              const SizedBox(height: 15),
+
+              const Text(
+                'AF TRAINING',
+                style: TextStyle(
+                  fontSize: 25,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF123B65),
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: _isChecking
-                      ? const Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircularProgressIndicator(),
-                            SizedBox(height: 20),
-                            Text('Checking AF Training License...'),
-                          ],
+              ),
+
+              const Text(
+                'License Activation System',
+                style: TextStyle(
+                  fontSize: 15,
+                  color: Colors.grey,
+                ),
+              ),
+
+              const SizedBox(height: 30),
+
+              buildField(
+                label: 'Customer Name',
+                controller: customerController,
+              ),
+
+              buildField(
+                label: '9-Digit Activation Number',
+                controller: numberController,
+                numberOnly: true,
+              ),
+
+              buildField(
+                label: 'Activation Code',
+                controller: codeController,
+                numberOnly: true,
+              ),
+
+              buildField(
+                label: 'Device ID',
+                controller: deviceController,
+              ),
+
+              const SizedBox(height: 10),
+
+              if (message.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 15),
+                  child: Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: isActivated
+                          ? Colors.green
+                          : Colors.red,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  onPressed:
+                      isLoading || isActivated
+                          ? null
+                          : activateLicense,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor:
+                        const Color(0xFF123B65),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius:
+                          BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: isLoading
+                      ? const CircularProgressIndicator(
+                          color: Colors.white,
                         )
-                      : Form(
-                          key: _formKey,
-                          child: Column(
-                            crossAxisAlignment:
-                                CrossAxisAlignment.stretch,
-                            children: [
-                              const Icon(
-                                Icons.verified_user,
-                                size: 65,
-                                color: Color(0xFF174A83),
-                              ),
-
-                              const SizedBox(height: 12),
-
-                              const Text(
-                                'AF TRAINING',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 25,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF174A83),
-                                ),
-                              ),
-
-                              const SizedBox(height: 6),
-
-                              const Text(
-                                'Accounting & Finance System',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: Colors.grey,
-                                ),
-                              ),
-
-                              const SizedBox(height: 25),
-
-                              const Text(
-                                'APPLICATION ACTIVATION',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-
-                              const SizedBox(height: 10),
-
-                              Text(
-                                _statusMessage,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.blueGrey,
-                                ),
-                              ),
-
-                              const SizedBox(height: 24),
-
-                              TextFormField(
-                                controller: _customerController,
-                                decoration: _inputDecoration(
-                                  'Customer / Company Name',
-                                  Icons.business,
-                                ),
-                                validator: (value) {
-                                  if (value == null ||
-                                      value.trim().isEmpty) {
-                                    return 'Enter customer name';
-                                  }
-                                  return null;
-                                },
-                              ),
-
-                              const SizedBox(height: 16),
-
-                              TextFormField(
-                                controller: _licenseController,
-                                obscureText: _obscureLicense,
-                                decoration: InputDecoration(
-                                  labelText: 'License Key',
-                                  prefixIcon:
-                                      const Icon(Icons.key),
-                                  suffixIcon: IconButton(
-                                    icon: Icon(
-                                      _obscureLicense
-                                          ? Icons.visibility
-                                          : Icons.visibility_off,
-                                    ),
-                                    onPressed: () {
-                                      setState(() {
-                                        _obscureLicense =
-                                            !_obscureLicense;
-                                      });
-                                    },
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius:
-                                        BorderRadius.circular(12),
-                                  ),
-                                ),
-                                validator: (value) {
-                                  if (value == null ||
-                                      value.trim().isEmpty) {
-                                    return 'Enter license key';
-                                  }
-                                  return null;
-                                },
-                              ),
-
-                              const SizedBox(height: 16),
-
-                              TextFormField(
-                                controller: _deviceController,
-                                decoration: _inputDecoration(
-                                  'Device ID',
-                                  Icons.phone_android,
-                                ),
-                                validator: (value) {
-                                  if (value == null ||
-                                      value.trim().isEmpty) {
-                                    return 'Enter device ID';
-                                  }
-                                  return null;
-                                },
-                              ),
-
-                              const SizedBox(height: 24),
-
-                              SizedBox(
-                                height: 52,
-                                child: ElevatedButton.icon(
-                                  onPressed: _isLoading
-                                      ? null
-                                      : _activateApplication,
-                                  icon: _isLoading
-                                      ? const SizedBox(
-                                          height: 20,
-                                          width: 20,
-                                          child:
-                                              CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white,
-                                          ),
-                                        )
-                                      : const Icon(Icons.lock_open),
-                                  label: Text(
-                                    _isLoading
-                                        ? 'ACTIVATING...'
-                                        : 'ACTIVATE APPLICATION',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor:
-                                        const Color(0xFF174A83),
-                                    foregroundColor: Colors.white,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius:
-                                          BorderRadius.circular(12),
-                                    ),
-                                  ),
-                                ),
-                              ),
-
-                              const SizedBox(height: 20),
-
-                              const Text(
-                                'AF Training Academy',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.blueGrey,
-                                ),
-                              ),
-
-                              const SizedBox(height: 5),
-
-                              const Text(
-                                'Authorized Software License',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                            ],
+                      : const Text(
+                          'ACTIVATE NOW',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
                 ),
               ),
-            ),
+
+              const SizedBox(height: 25),
+
+              const Text(
+                'AF Training Academy',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF123B65),
+                ),
+              ),
+
+              const Text(
+                'Ethiopian Tax, VAT & Accounting System',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey,
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 }
-
