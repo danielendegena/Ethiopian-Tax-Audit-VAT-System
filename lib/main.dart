@@ -8,6 +8,7 @@ import 'payroll_screen.dart';
 import 'accounting_tasks_screen.dart';
 import 'reports_screen.dart';
 import 'report_center_screen.dart';
+import 'activation_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
