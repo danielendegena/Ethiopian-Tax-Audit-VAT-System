@@ -1,367 +1,378 @@
-
 import 'package:flutter/material.dart';
 import 'database_helper.dart';
 
-class PurchaseScreen extends StatefulWidget {
-  const PurchaseScreen({super.key});
+class PurchasesScreen extends StatefulWidget {
+  const PurchasesScreen({super.key});
 
   @override
-  State<PurchaseScreen> createState() => _PurchaseScreenState();
+  State<PurchasesScreen> createState() => _PurchasesScreenState();
 }
 
-class _PurchaseScreenState extends State<PurchaseScreen> {
+class _PurchasesScreenState extends State<PurchasesScreen> {
+  final DatabaseHelper _dbHelper = DatabaseHelper();
   final _formKey = GlobalKey<FormState>();
 
-  final TextEditingController supplierController =
-      TextEditingController();
-  final TextEditingController invoiceController =
-      TextEditingController();
-  final TextEditingController amountController =
-      TextEditingController();
-  final TextEditingController vatController =
-      TextEditingController();
-  final TextEditingController paidController =
-      TextEditingController();
+  final TextEditingController _vendorNameCtrl = TextEditingController();
+  final TextEditingController _vendorTinCtrl = TextEditingController();
+  final TextEditingController _invoiceNoCtrl = TextEditingController();
+  final TextEditingController _amountCtrl = TextEditingController();
 
-  DateTime purchaseDate = DateTime.now();
+  DateTime _selectedDate = DateTime.now();
+  String _category = 'Inventory/Purchase'; // Inventory/Purchase, Operating Expense
+  String _vatType = 'Standard 15%'; // Standard 15%, Exempt / No VAT
+  String _whtOption = 'None (0%)'; // None (0%), Licensed Vendor (3%), No License (30%)
+  String _paymentMethod = 'Cash'; // Cash, Bank Transfer, Credit (Accounts Payable)
 
-  bool isLoading = false;
+  double _inputVat = 0.0;
+  double _whtAmount = 0.0;
+  double _netPayable = 0.0;
 
-  double get purchaseAmount =>
-      double.tryParse(amountController.text) ?? 0;
-
-  double get vatAmount =>
-      double.tryParse(vatController.text) ?? 0;
-
-  double get paidAmount =>
-      double.tryParse(paidController.text) ?? 0;
-
-  double get totalAmount => purchaseAmount + vatAmount;
-
-  double get payableAmount =>
-      totalAmount - paidAmount;
+  List<Map<String, dynamic>> _purchaseList = [];
+  bool _isLoading = true;
 
   @override
-  void dispose() {
-    supplierController.dispose();
-    invoiceController.dispose();
-    amountController.dispose();
-    vatController.dispose();
-    paidController.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _loadPurchases();
   }
 
-  Future<void> selectPurchaseDate() async {
-    final DateTime? selected = await showDatePicker(
-      context: context,
-      initialDate: purchaseDate,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
-    );
+  void _calculate() {
+    double amount = double.tryParse(_amountCtrl.text) ?? 0.0;
 
-    if (selected != null) {
-      setState(() {
-        purchaseDate = selected;
-      });
+    _inputVat = (_vatType == 'Standard 15%') ? amount * 0.15 : 0.0;
+
+    if (_whtOption.contains('30%')) {
+      _whtAmount = amount * 0.30;
+    } else if (_whtOption.contains('3%')) {
+      _whtAmount = amount * 0.03;
+    } else {
+      _whtAmount = 0.0;
     }
+
+    _netPayable = (amount + _inputVat) - _whtAmount;
+    setState(() {});
   }
 
-  void calculateVAT() {
-    final amount =
-        double.tryParse(amountController.text) ?? 0;
-
-    setState(() {
-      vatController.text = (amount * 0.15).toStringAsFixed(2);
-    });
+  Future<void> _loadPurchases() async {
+    setState(() => _isLoading = true);
+    final db = await _dbHelper.database;
+    try {
+      final data = await db.query('purchases', orderBy: 'id DESC');
+      setState(() => _purchaseList = data);
+    } catch (_) {
+      setState(() => _purchaseList = []);
+    }
+    setState(() => _isLoading = false);
   }
-
-  Future<void> savePurchase() async {
+    Future<void> _savePurchase() async {
     if (!_formKey.currentState!.validate()) return;
 
-    if (paidAmount > totalAmount) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Paid amount cannot exceed total purchase.'),
-        ),
-      );
-      return;
-    }
+    double amount = double.parse(_amountCtrl.text);
+    double whtRate = _whtOption.contains('30%')
+        ? 0.30
+        : (_whtOption.contains('3%') ? 0.03 : 0.0);
 
-    setState(() {
-      isLoading = true;
+    String dateStr =
+        '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
+
+    final db = await _dbHelper.database;
+    await db.insert('purchases', {
+      'date': dateStr,
+      'vendor_name': _vendorNameCtrl.text.trim(),
+      'vendor_tin': _vendorTinCtrl.text.trim(),
+      'invoice_no': _invoiceNoCtrl.text.trim(),
+      'category': _category,
+      'amount': amount,
+      'vat_type': _vatType,
+      'vat_amount': _inputVat,
+      'wht_rate': whtRate,
+      'wht_amount': _whtAmount,
+      'total_amount': _netPayable,
+      'payment_method': _paymentMethod,
     });
 
-    try {
-      final db = await DatabaseHelper.instance.database;
+    _vendorNameCtrl.clear();
+    _vendorTinCtrl.clear();
+    _invoiceNoCtrl.clear();
+    _amountCtrl.clear();
+    setState(() {
+      _whtOption = 'None (0%)';
+      _inputVat = 0.0;
+      _whtAmount = 0.0;
+      _netPayable = 0.0;
+    });
 
-      await db.insert('purchases', {
-        'supplier_name': supplierController.text.trim(),
-        'invoice_number': invoiceController.text.trim(),
-        'purchase_date': purchaseDate.toIso8601String(),
-        'amount': purchaseAmount,
-        'vat_amount': vatAmount,
-        'total_amount': totalAmount,
-        'paid_amount': paidAmount,
-        'balance': payableAmount,
-      });
-
-      if (!mounted) return;
-
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Purchase saved successfully.'),
+          content: Text('ግዢው / ወጪው በተሳካ ሁኔታ ተመዝግቧል!'),
+          backgroundColor: Colors.green,
         ),
       );
-
-      _clearForm();
-
-    } catch (e) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Purchase saving error: $e'),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          isLoading = false;
-        });
-      }
     }
+    _loadPurchases();
   }
 
-  void _clearForm() {
-    supplierController.clear();
-    invoiceController.clear();
-    amountController.clear();
-    vatController.clear();
-    paidController.clear();
-
-    setState(() {
-      purchaseDate = DateTime.now();
-    });
+  Future<void> _deletePurchase(int id) async {
+    final db = await _dbHelper.database;
+    await db.delete('purchases', where: 'id = ?', whereArgs: [id]);
+    _loadPurchases();
   }
-  
-  Widget buildTextField({
-    required String label,
-    required TextEditingController controller,
-    required IconData icon,
-    bool number = false,
-    bool requiredField = true,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: TextFormField(
-        controller: controller,
-        keyboardType: number
-            ? const TextInputType.numberWithOptions(decimal: true)
-            : TextInputType.text,
-        decoration: InputDecoration(
-          labelText: label,
-          prefixIcon: Icon(icon),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-        validator: (value) {
-          if (requiredField &&
-              (value == null || value.trim().isEmpty)) {
-            return 'Please enter $label';
-          }
 
-          if (number && requiredField) {
-            if (double.tryParse(value!) == null) {
-              return 'Enter a valid number';
-            }
-          }
-
-          return null;
-        },
-      ),
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
     );
+    if (picked != null) setState(() => _selectedDate = picked);
   }
-
-  @override
+    @override
   Widget build(BuildContext context) {
+    String dateStr =
+        '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Purchase Management'),
-        centerTitle: true,
+        title: const Text('Peachtree Purchases & Expenses'),
+        backgroundColor: Colors.indigo.shade800,
+        foregroundColor: Colors.white,
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Purchase Registration',
-                style: TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-
-              const SizedBox(height: 15),
-
-              buildTextField(
-                label: 'Supplier Name',
-                controller: supplierController,
-                icon: Icons.business,
-              ),
-
-              buildTextField(
-                label: 'Invoice Number',
-                controller: invoiceController,
-                icon: Icons.receipt_long,
-              ),
-
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.calendar_month),
-                  title: const Text('Purchase Date'),
-                  subtitle: Text(
-                    '${purchaseDate.year}-'
-                    '${purchaseDate.month.toString().padLeft(2, '0')}-'
-                    '${purchaseDate.day.toString().padLeft(2, '0')}',
-                  ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.edit_calendar),
-                    onPressed: selectPurchaseDate,
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 15),
-
-              buildTextField(
-                label: 'Purchase Amount',
-                controller: amountController,
-                icon: Icons.payments,
-                number: true,
-              ),
-
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: calculateVAT,
-                  icon: const Icon(Icons.calculate),
-                  label: const Text('Calculate VAT 15%'),
-                ),
-              ),
-
-              buildTextField(
-                label: 'Input VAT (15%)',
-                controller: vatController,
-                icon: Icons.percent,
-                number: true,
-              ),
-
-              buildTextField(
-                label: 'Paid Amount',
-                controller: paidController,
-                icon: Icons.account_balance_wallet,
-                number: true,
-              ),
-
-              const SizedBox(height: 20),
-
-              Card(
-                color: Colors.blue.withValues(alpha: 0.08),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Card(
+              elevation: 3,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Form(
+                  key: _formKey,
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _summaryRow(
-                        'Purchase Amount',
-                        purchaseAmount,
-                      ),
-                      _summaryRow(
-                        'Input VAT',
-                        vatAmount,
+                      const Text(
+                        'Enter Vendor Bill / Expense (ግዢ መመዝገቢያ)',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold, color: Colors.indigo),
                       ),
                       const Divider(),
-                      _summaryRow(
-                        'Total Purchase',
-                        totalAmount,
-                        bold: true,
+                      Row(
+                        children: [
+                          Expanded(child: Text('Date: $dateStr', style: const TextStyle(fontWeight: FontWeight.w600))),
+                          TextButton.icon(
+                            onPressed: _pickDate,
+                            icon: const Icon(Icons.calendar_today, size: 18),
+                            label: const Text('Select Date'),
+                          ),
+                        ],
                       ),
-                      _summaryRow(
-                        'Paid Amount',
-                        paidAmount,
+                      const SizedBox(height: 8),
+                      TextFormField(
+                        controller: _vendorNameCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Vendor Name (የአቅራቢ ስም) *',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                       ),
-                      const Divider(),
-                      _summaryRow(
-                        'Accounts Payable',
-                        payableAmount,
-                        bold: true,
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _vendorTinCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Vendor TIN No',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _invoiceNoCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Bill / Receipt No',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: _category,
+                        decoration: const InputDecoration(
+                          labelText: 'Expense / Purchase Class',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: ['Inventory/Purchase', 'Operating Expense']
+                            .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _category = v);
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        controller: _amountCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Pre-VAT Amount (ETB) *',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onChanged: (_) => _calculate(),
+                        validator: (v) => (double.tryParse(v ?? '') == null || double.parse(v!) <= 0)
+                            ? 'Enter valid amount'
+                            : null,
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: _vatType,
+                        decoration: const InputDecoration(
+                          labelText: 'Input VAT Option',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: ['Standard 15%', 'Exempt / No VAT']
+                            .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            _vatType = v;
+                            _calculate();
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: _whtOption,
+                        decoration: const InputDecoration(
+                          labelText: 'Withholding Tax (3% Licensed vs 30% Unlicensed)',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: ['None (0%)', 'Licensed Vendor (3%)', 'No License (30%)']
+                            .map((w) => DropdownMenuItem(value: w, child: Text(w)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            _whtOption = v;
+                            _calculate();
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: _paymentMethod,
+                        decoration: const InputDecoration(
+                          labelText: 'Payment Method',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: ['Cash', 'Bank Transfer', 'Credit (Accounts Payable)']
+                            .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _paymentMethod = v);
+                        },
+                      ),
+                      const Divider(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.indigo.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Input VAT (15%):'),
+                                Text('${_inputVat.toStringAsFixed(2)} ETB', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('WHT Withheld (Payable to MoR):'),
+                                Text('-${_whtAmount.toStringAsFixed(2)} ETB', style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                            const Divider(),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Net Cash / Payable:', style: TextStyle(fontWeight: FontWeight.bold)),
+                                Text('${_netPayable.toStringAsFixed(2)} ETB', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.indigo.shade900)),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.indigo.shade800,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          onPressed: _savePurchase,
+                          icon: const Icon(Icons.save),
+                          label: const Text('Post Purchase / Expense'),
+                                                  ),
                       ),
                     ],
                   ),
                 ),
               ),
-
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton.icon(
-                  onPressed: isLoading ? null : savePurchase,
-                  icon: isLoading
-                      ? const CircularProgressIndicator()
-                      : const Icon(Icons.save),
-                  label: Text(
-                    isLoading ? 'Saving...' : 'SAVE PURCHASE',
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: _clearForm,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('CLEAR FORM'),
-                ),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 16),
+            const Text('Posted Bills & Expenses', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _purchaseList.isEmpty
+                    ? const Center(child: Text('No purchase records yet.'))
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _purchaseList.length,
+                        itemBuilder: (ctx, i) {
+                          final item = _purchaseList[i];
+                          return Card(
+                            child: ListTile(
+                              title: Text('${item['vendor_name']} (${item['category']})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              subtitle: Text('Date: ${item['date']} | ${item['payment_method']}\nInVAT: ${(item['vat_amount'] as num).toStringAsFixed(2)} | WHT: ${(item['wht_amount'] as num).toStringAsFixed(2)}'),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('${(item['total_amount'] as num).toStringAsFixed(2)}\nETB', textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo)),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete, color: Colors.red, size: 20),
+                                    onPressed: () => _deletePurchase(item['id'] as int),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+          ],
         ),
       ),
     );
   }
-
-  Widget _summaryRow(
-    String label,
-    double amount, {
-    bool bold = false,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontWeight:
-                  bold ? FontWeight.bold : FontWeight.normal,
-            ),
-          ),
-          Text(
-            amount.toStringAsFixed(2),
-            style: TextStyle(
-              fontWeight:
-                  bold ? FontWeight.bold : FontWeight.normal,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
+
