@@ -169,7 +169,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 11. Payroll Runs
+   // 11. Payroll Runs
     await db.execute('''
       CREATE TABLE payroll (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -180,6 +180,19 @@ class DatabaseHelper {
         employee_pension REAL,
         employer_pension REAL,
         net_pay REAL
+      )
+    ''');
+
+    // 12. General Journal Entries (Peachtree Accounting Tasks)
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS journal_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT,
+        reference_no TEXT,
+        description TEXT,
+        debit_account TEXT,
+        credit_account TEXT,
+        amount REAL
       )
     ''');
 
@@ -213,15 +226,3 @@ class DatabaseHelper {
     }
   }
 }
-    // 12. General Journal Entries (Peachtree Accounting Tasks)
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS journal_entries (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT,
-        reference_no TEXT,
-        description TEXT,
-        debit_account TEXT,
-        credit_account TEXT,
-        amount REAL
-      )
-    ''');
