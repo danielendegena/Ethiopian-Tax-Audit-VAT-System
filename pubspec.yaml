@@ -1,5 +1,5 @@
-name: af_accounting
-description: AF Training Academy Accounting and Finance Management Application
+name: ethio_tax_accounting
+description: Ethiopian Tax Audit, MoR VAT & Peachtree IFRS Accounting Application
 publish_to: 'none'
 
 version: 1.0.0+1
@@ -48,8 +48,4 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-
-  # Application Assets
-  # assets:
-  #   - assets/images/
   
