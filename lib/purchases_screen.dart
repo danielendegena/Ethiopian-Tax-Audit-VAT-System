@@ -135,7 +135,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Peachtree Purchases & Expenses'),
+        title: const Text('Purchases & Expenses (ግዢ)'),
         backgroundColor: Colors.indigo.shade800,
         foregroundColor: Colors.white,
       ),
