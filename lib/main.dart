@@ -12,6 +12,10 @@ import 'accounting_tasks_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isWindows || Platform.isLinux) {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  }
   runApp(const EthioPeachtreeApp());
 }
 
