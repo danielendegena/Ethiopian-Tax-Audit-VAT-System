@@ -1,387 +1,3 @@
-import 'package:flutter/material.dart';
-import 'database_helper.dart';
-
-class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key});
-
-  @override
-  State<ReportsScreen> createState() => _ReportsScreenState();
-}
-
-class _ReportsScreenState extends State<ReportsScreen> {
-  final DatabaseHelper _dbHelper = DatabaseHelper();
-
-  String _periodType = 'Monthly'; // Monthly, Annual, Multi-Year
-  int _selectedYear = DateTime.now().year;
-  int _selectedMonth = DateTime.now().month;
-  int _startYear = DateTime.now().year - 2;
-  int _endYear = DateTime.now().year;
-
-  Map<String, dynamic>? _company;
-  Map<String, dynamic> _data = {};
-  List<Map<String, dynamic>> _salesRows = [];
-  List<Map<String, dynamic>> _purchaseRows = [];
-  bool _isLoading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadReports();
-  }
-
-  String _getPeriodLabel() {
-    if (_periodType == 'Monthly') {
-      String m = _selectedMonth.toString().padLeft(2, '0');
-      return 'Month: $m / Year: $_selectedYear (01-$m-$_selectedYear to 30-$m-$_selectedYear)';
-    } else if (_periodType == 'Annual') {
-      return 'Fiscal Year: $_selectedYear (01-01-$_selectedYear to 31-12-$_selectedYear)';
-    } else {
-      return 'Multi-Year Audit Period: $_startYear to $_endYear';
-    }
-  }
-
-  double _calculateCategoryBTaxRate(double totalRevenue) {
-    // Ethiopian Amended Tax Proclamation Turnover/Presumptive Brackets (2% - 9% of Total Revenue)
-    if (totalRevenue <= 1000000) return 0.02;
-    if (totalRevenue <= 2000000) return 0.03;
-    if (totalRevenue <= 5000000) return 0.05;
-    if (totalRevenue <= 10000000) return 0.07;
-    return 0.09;
-  }
-
-  Future<void> _loadReports() async {
-    setState(() => _isLoading = true);
-
-    String startDate;
-    String endDate;
-    if (_periodType == 'Monthly') {
-      String m = _selectedMonth.toString().padLeft(2, '0');
-      startDate = '$_selectedYear-$m-01';
-      endDate = '$_selectedYear-$m-31';
-    } else if (_periodType == 'Annual') {
-      startDate = '$_selectedYear-01-01';
-      endDate = '$_selectedYear-12-31';
-    } else {
-      startDate = '$_startYear-01-01';
-      endDate = '$_endYear-12-31';
-    }
-
-    final db = await _dbHelper.database;
-
-    final compList = await db.query('company', limit: 1);
-    _company = compList.isNotEmpty ? compList.first : null;
-    String taxCategory = (_company?['category'] as String?) ?? 'Category A';
-    double paidInCapital = (_company?['capital'] as num?)?.toDouble() ?? 0.0;
-    double longTermLoan = (_company?['long_term_loan'] as num?)?.toDouble() ?? 0.0;
-
-    // 1. Sales Query
-    _salesRows = await db.query(
-      'sales',
-      where: 'date >= ? AND date <= ?',
-      whereArgs: [startDate, endDate],
-      orderBy: 'date ASC',
-    );
-
-    double taxableSales = 0.0;
-    double zeroRatedSales = 0.0;
-    double exemptSales = 0.0;
-    double outputVat = 0.0;
-    double whtReceivable = 0.0;
-    double noteAndAcctsReceivable = 0.0;
-
-    for (var s in _salesRows) {
-      double amt = (s['amount'] as num?)?.toDouble() ?? 0.0;
-      String vType = (s['vat_type'] as String?) ?? 'Standard 15%';
-      double vat = (s['vat_amount'] as num?)?.toDouble() ?? 0.0;
-      double wht = (s['wht_amount'] as num?)?.toDouble() ?? 0.0;
-      String pay = (s['payment_method'] as String?) ?? 'Cash';
-
-      if (vType == 'Standard 15%') {
-        taxableSales += amt;
-        outputVat += vat;
-      } else if (vType == 'Zero-Rated 0%') {
-        zeroRatedSales += amt;
-      } else {
-        exemptSales += amt;
-      }
-      whtReceivable += wht;
-
-      if (pay.toLowerCase().contains('credit') || pay.toLowerCase().contains('note')) {
-        noteAndAcctsReceivable += (amt + vat - wht);
-      }
-    }
-
-    // 2. Purchases Query
-    _purchaseRows = await db.query(
-      'purchases',
-      where: 'date >= ? AND date <= ?',
-      whereArgs: [startDate, endDate],
-      orderBy: 'date ASC',
-    );
-
-    double merchandisePurchases = 0.0;
-    double operatingExpenses = 0.0;
-    double inputVat = 0.0;
-    double whtPayable3 = 0.0;
-    double whtPayable30 = 0.0;
-    double accountsPayable = 0.0;
-
-    for (var p in _purchaseRows) {
-      double amt = (p['amount'] as num?)?.toDouble() ?? 0.0;
-      double vat = (p['vat_amount'] as num?)?.toDouble() ?? 0.0;
-      double wht = (p['wht_amount'] as num?)?.toDouble() ?? 0.0;
-      double wRate = (p['wht_rate'] as num?)?.toDouble() ?? 0.03;
-      String cat = (p['category'] as String?) ?? 'Inventory/Purchase';
-      String pay = (p['payment_method'] as String?) ?? 'Cash';
-
-      if (cat == 'Operating Expense') {
-        operatingExpenses += amt;
-      } else {
-        merchandisePurchases += amt;
-      }
-      inputVat += vat;
-      if (wRate >= 0.25) {
-        whtPayable30 += wht;
-      } else {
-        whtPayable3 += wht;
-      }
-
-      if (pay.toLowerCase().contains('credit')) {
-        accountsPayable += (amt + vat - wht);
-      }
-    }
-
-    // 3. Payroll Query
-    double grossPayroll = 0.0;
-    double employerPension = 0.0;
-    double payrollTaxPayable = 0.0;
-    double pensionPayable = 0.0;
-
-    final payrolls = await db.query(
-      'payroll',
-      where: 'date >= ? AND date <= ?',
-      whereArgs: [startDate, endDate],
-    );
-    for (var pay in payrolls) {
-      grossPayroll += (pay['gross_salary'] as num?)?.toDouble() ?? 0.0;
-      employerPension += (pay['employer_pension'] as num?)?.toDouble() ?? 0.0;
-      payrollTaxPayable += (pay['income_tax'] as num?)?.toDouble() ?? 0.0;
-      pensionPayable += ((pay['employee_pension'] as num?)?.toDouble() ?? 0.0) +
-          ((pay['employer_pension'] as num?)?.toDouble() ?? 0.0);
-    }
-
-    // 4. Inventory & Fixed Assets (Less Liquid -> More Liquid Breakdown)
-    double endingInventory = 0.0;
-    final invItems = await db.query('inventory');
-    for (var item in invItems) {
-      double cost = (item['unit_cost'] as num?)?.toDouble() ?? 0.0;
-      double qty = (item['qty_on_hand'] as num?)?.toDouble() ?? 0.0;
-      endingInventory += (cost * qty);
-    }
-
-    double buildingsNet = 0.0;
-    double machineryVehiclesNet = 0.0;
-    double furnitureComputersNet = 0.0;
-    double totalDepreciation = 0.0;
-
-    int yearsMultiplier = _periodType == 'Multi-Year' ? (_endYear - _startYear + 1).clamp(1, 20) : 1;
-    double periodFraction = _periodType == 'Monthly' ? (1 / 12) : yearsMultiplier.toDouble();
-
-    final assets = await db.query('fixed_assets');
-    for (var a in assets) {
-      double cost = (a['cost'] as num?)?.toDouble() ?? 0.0;
-      double rate = (a['depreciation_rate'] as num?)?.toDouble() ?? 0.20;
-      String pool = (a['pool_category'] as String?) ?? '';
-      double dep = cost * rate * periodFraction;
-      double netVal = (cost - dep).clamp(0, double.infinity);
-      totalDepreciation += dep;
-
-      if (pool.contains('Buildings')) {
-        buildingsNet += netVal;
-      } else if (pool.contains('Computers')) {
-        furnitureComputersNet += netVal;
-      } else {
-        machineryVehiclesNet += netVal;
-      }
-    }
-
-    // 5. Comprehensive Income Statement Calculations
-    double totalRevenue = taxableSales + zeroRatedSales + exemptSales;
-    double cogs = (merchandisePurchases - endingInventory).clamp(0, double.infinity);
-    double grossProfit = totalRevenue - cogs;
-    double totalOpEx = operatingExpenses + grossPayroll + employerPension + totalDepreciation;
-    double niBeforeTax = grossProfit - totalOpEx;
-
-    double appliedTaxRate = 0.30;
-    double businessProfitTax = 0.0;
-
-    if (taxCategory == 'Category B') {
-      appliedTaxRate = _calculateCategoryBTaxRate(totalRevenue);
-      businessProfitTax = totalRevenue * appliedTaxRate;
-    } else {
-      appliedTaxRate = 0.30;
-      businessProfitTax = niBeforeTax > 0 ? niBeforeTax * 0.30 : 0.0;
-    }
-
-    double niAfterTax = niBeforeTax - businessProfitTax;
-
-    // 6. IFRS SFP (Less Liquidity -> Higher Liquidity)
-    double totalNonCurrentAssets = buildingsNet + machineryVehiclesNet + furnitureComputersNet;
-    double netVatPayable = outputVat - inputVat;
-    double totalWhtPayable = whtPayable3 + whtPayable30;
-
-    double retainedEarnings = niAfterTax;
-    double totalCapital = paidInCapital + retainedEarnings;
-    double totalNonCurrentLiabilities = longTermLoan;
-    double totalCurrentLiabilities = accountsPayable +
-        (netVatPayable > 0 ? netVatPayable : 0.0) +
-        totalWhtPayable +
-        payrollTaxPayable +
-        pensionPayable +
-        businessProfitTax;
-
-    double totalCapitalAndLiabilities = totalCapital + totalNonCurrentLiabilities + totalCurrentLiabilities;
-
-    // Cash balances SFP
-    double cashAndBank = totalCapitalAndLiabilities -
-        totalNonCurrentAssets -
-        endingInventory -
-        noteAndAcctsReceivable -
-        whtReceivable;
-
-    double totalCurrentAssets = endingInventory + noteAndAcctsReceivable + whtReceivable + cashAndBank;
-    double totalAssets = totalNonCurrentAssets + totalCurrentAssets;
-
-    setState(() {
-      _data = {
-        'taxCategory': taxCategory,
-        'appliedTaxRate': appliedTaxRate,
-        'taxableSales': taxableSales,
-        'zeroRatedSales': zeroRatedSales,
-        'exemptSales': exemptSales,
-        'totalRevenue': totalRevenue,
-        'outputVat': outputVat,
-        'inputVat': inputVat,
-        'netVatPayable': netVatPayable,
-        'whtReceivable': whtReceivable,
-        'whtPayable3': whtPayable3,
-        'whtPayable30': whtPayable30,
-        'totalWhtPayable': totalWhtPayable,
-        'cogs': cogs,
-        'grossProfit': grossProfit,
-        'operatingExpenses': operatingExpenses,
-        'payrollAndPension': grossPayroll + employerPension,
-        'depreciation': totalDepreciation,
-        'niBeforeTax': niBeforeTax,
-        'businessProfitTax': businessProfitTax,
-        'niAfterTax': niAfterTax,
-        // IFRS SFP Items
-        'buildingsNet': buildingsNet,
-        'machineryVehiclesNet': machineryVehiclesNet,
-                'furnitureComputersNet': furnitureComputersNet,
-        'totalNonCurrentAssets': totalNonCurrentAssets,
-        'endingInventory': endingInventory,
-        'noteAndAcctsReceivable': noteAndAcctsReceivable,
-        'cashAndBank': cashAndBank,
-        'totalCurrentAssets': totalCurrentAssets,
-        'totalAssets': totalAssets,
-        'paidInCapital': paidInCapital,
-        'retainedEarnings': retainedEarnings,
-        'totalCapital': totalCapital,
-        'totalNonCurrentLiabilities': totalNonCurrentLiabilities,
-        'accountsPayable': accountsPayable,
-        'payrollTaxPayable': payrollTaxPayable,
-        'pensionPayable': pensionPayable,
-        'totalCurrentLiabilities': totalCurrentLiabilities,
-        'totalCapitalAndLiabilities': totalCapitalAndLiabilities,
-      };
-      _isLoading = false;
-    });
-  }
-
-  Widget _morReportHeader(String reportTitle) {
-    String compName = (_company?['name'] as String?) ?? 'COMPANY NAME NOT SET';
-    String tinNo = (_company?['tin_no'] as String?) ?? 'N/A';
-    String vatNo = (_company?['vat_reg_no'] as String?) ?? 'N/A';
-    String cat = (_company?['category'] as String?) ?? 'Category A';
-    String printDate = DateTime.now().toIso8601String().substring(0, 10);
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: Colors.grey.shade100,
-        border: Border.all(color: Colors.teal.shade800, width: 1.5),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          const Text(
-            'MINISTRY OF REVENUE (MoR) - STANDARD REPORT',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black54),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            compName.toUpperCase(),
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.teal.shade900),
-            textAlign: TextAlign.center,
-          ),
-          Text(
-            'TIN: $tinNo  |  VAT Reg: $vatNo  |  $cat',
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-          ),
-          const Divider(height: 12),
-          Text(
-            reportTitle,
-            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: Colors.indigo),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 2),
-          Text(
-            _getPeriodLabel(),
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-            textAlign: TextAlign.center,
-          ),
-          Text(
-            'Report Date: $printDate',
-            style: const TextStyle(fontSize: 11, color: Colors.black54),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _lineRow(String label, double val, {bool bold = false, Color? color}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4.5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontWeight: bold ? FontWeight.bold : FontWeight.normal,
-                fontSize: bold ? 13.5 : 12.8,
-                color: color,
-              ),
-            ),
-          ),
-          Text(
-            '${val.toStringAsFixed(2)} ETB',
-            style: TextStyle(
-              fontWeight: bold ? FontWeight.bold : FontWeight.w500,
-              fontSize: bold ? 13.5 : 12.8,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
@@ -508,7 +124,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ],
               ),
             ),
-                        Expanded(
+            Expanded(
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : TabBarView(
@@ -516,6 +132,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         ListView(
                           padding: const EdgeInsets.all(12),
                           children: [
+                            _exportActionBar('MoR VAT & WHT Declaration', _buildVatWhtLines()),
                             _morReportHeader('VALUE ADDED TAX (VAT) DECLARATION FORM'),
                             Card(
                               child: Padding(
@@ -569,12 +186,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         ListView(
                           padding: const EdgeInsets.all(12),
                           children: [
+                            _exportActionBar('VAT & General Transaction Audit Report', _buildVatWhtLines()),
                             _morReportHeader('VAT AUDIT & GENERAL TRANSACTION AUDIT REPORT'),
                             Card(
                               child: Padding(
                                 padding: const EdgeInsets.all(12),
                                 child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text('1. VAT AUDIT SCHEDULE (${_salesRows.length} Sales Invoices)', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo)),
                                     const Divider(),
@@ -631,6 +249,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                                 ListView(
                           padding: const EdgeInsets.all(12),
                           children: [
+                            _exportActionBar('Statement of Comprehensive Income', _buildIncomeStatementLines()),
                             _morReportHeader('STATEMENT OF COMPREHENSIVE INCOME'),
                             Card(
                               child: Padding(
@@ -668,9 +287,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             ),
                           ],
                         ),
-                        ListView(
+
+                          ListView(
                           padding: const EdgeInsets.all(12),
                           children: [
+                            _exportActionBar('IFRS Statement of Financial Position', _buildSfpLines()),
                             _morReportHeader('IFRS STATEMENT OF FINANCIAL POSITION'),
                             Card(
                               child: Padding(
@@ -694,7 +315,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                     _lineRow('Total Current Assets', _data['totalCurrentAssets'] ?? 0, bold: true),
                                     const Divider(thickness: 1.5),
                                     _lineRow('TOTAL ASSETS', _data['totalAssets'] ?? 0, bold: true, color: Colors.teal.shade900),
-                                    const SizedBox(height: 14),
+                                                                        const SizedBox(height: 14),
                                     const Text('CAPITAL & LIABILITIES (Less Liquidity -> Higher Liquidity)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo)),
                                     const Divider(),
                                     const Text('1. Capital (Equity)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
@@ -705,7 +326,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                     const Text('2. Non-Current Liabilities', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                                     _lineRow('  • Long-Term Loans & Notes', _data['totalNonCurrentLiabilities'] ?? 0),
                                     _lineRow('Total Non-Current Liabilities', _data['totalNonCurrentLiabilities'] ?? 0, bold: true),
-                                    const SizedBox(height: 8),
+                                                                        const SizedBox(height: 8),
                                     const Text('3. Current Liabilities', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                                     _lineRow('  • Accounts Payable', _data['accountsPayable'] ?? 0),
                                     _lineRow('  • Net VAT Payable (15%)', (_data['netVatPayable'] ?? 0) > 0 ? (_data['netVatPayable'] ?? 0) : 0.0),
@@ -730,3 +351,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 }
+
+
+                        
+                        
