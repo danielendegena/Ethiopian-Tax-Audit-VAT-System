@@ -1,14 +1,14 @@
-# Ethiopian Tax Audit, MoR VAT & Peachtree IFRS Accounting System
+# Ethiopian Tax Audit, MoR VAT & IFRS Accounting System
 
 ## Project Overview
-A cross-platform (Android & Windows) offline accounting, Ethiopian Ministry of Revenue (MoR) tax compliance, and IFRS financial reporting application modeled after Peachtree (Sage 50) Accounting architecture.
+A cross-platform (Android & Windows) offline accounting, Ethiopian Ministry of Revenue (MoR) tax compliance, and IFRS financial reporting application designed for modern double-entry bookkeeping.
 
-## Main Modules (Peachtree Architecture)
+## Main Modules
 1. **System Activation & Security**
    - Unique 6-digit Request Code generation and formula-based activation gate.
 2. **Company Information Setup**
    - Full taxpayer profile: Company Name, TIN No, VAT Registration No, Taxpayer Category (Category A or B), Business Entity (PLC, Sole Proprietorship, Partnership, Share Company, NGO, Public Sector, Cooperative), Business Type, Address, Phone, Email, Paid-in Capital, and Non-Current Liabilities.
-3. **Maintain (Peachtree Master Setup)**
+3. **Maintain (Master Records & Setup)**
    - **Chart of Accounts (COA)**: Ordered by IFRS liquidity (Less Liquid to Higher Liquid).
    - **Customers / Prospects**: TIN, VAT registration, credit limits, and beginning balances.
    - **Vendors**: TIN and Business License tracking for 3% vs. 30% Withholding Tax (WHT).
@@ -30,3 +30,4 @@ A cross-platform (Android & Windows) offline accounting, Ethiopian Ministry of R
 - Flutter & Dart (Material 3)
 - SQLite (`sqflite` & `sqflite_common_ffi` for Android and Windows)
 - Automated CI/CD builds via GitHub Actions
+- 
