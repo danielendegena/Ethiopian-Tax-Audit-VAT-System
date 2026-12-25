@@ -422,7 +422,7 @@ class _MaintainScreenState extends State<MaintainScreen> {
       length: 6,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Peachtree Maintain Center'),
+          title: const Text('Master Records & Maintain Center'),
           backgroundColor: Colors.blueGrey.shade900,
           foregroundColor: Colors.white,
           bottom: const TabBar(
