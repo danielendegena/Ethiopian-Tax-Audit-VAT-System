@@ -6,6 +6,7 @@ import 'maintain_screen.dart';
 import 'sales_screen.dart';
 import 'purchases_screen.dart';
 import 'reports_screen.dart';
+import 'accounting_tasks_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -672,9 +673,22 @@ class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
                       _loadDashboard();
                     },
                   ),
+                    _navTile(
+                    icon: Icons.book,
+                    title: '5. TASKS: General Journal Entry (Dr / Cr)',
+                    subtitle: 'Source Document, Double-Entry Debit/Credit & Adjustments',
+                    color: Colors.teal.shade900,
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const AccountingTasksScreen()),
+                      );
+                      _loadDashboard();
+                    },
+                  ),
                   _navTile(
                     icon: Icons.assessment,
-                    title: '5. REPORTS & FINANCIAL STATEMENTS (MoR & IFRS)',
+                    title: '6. REPORTS & FINANCIAL STATEMENTS (MoR & IFRS)',
                     subtitle: 'VAT/WHT Declarations, Audit Reports, Income Statement & IFRS SFP',
                     color: Colors.brown.shade800,
                     onTap: () async {
@@ -685,12 +699,9 @@ class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
                       _loadDashboard();
                     },
                   ),
-                ],
-              ),
-            ),
     );
   }
-
+  
   Widget _kpiCard(String label, double amount, Color color) {
     return Card(
       elevation: 2,
