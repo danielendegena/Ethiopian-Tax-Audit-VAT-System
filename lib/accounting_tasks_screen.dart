@@ -125,7 +125,8 @@ class _AccountingTasksScreenState extends State<AccountingTasksScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Peachtree General Journal Entry'),
+                title: const Text('General Journal Entry (Dr / Cr)'),
+        
         backgroundColor: const Color(0xFF004D40),
         foregroundColor: Colors.white,
       ),
