@@ -213,3 +213,15 @@ class DatabaseHelper {
     }
   }
 }
+    // 12. General Journal Entries (Peachtree Accounting Tasks)
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS journal_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT,
+        reference_no TEXT,
+        description TEXT,
+        debit_account TEXT,
+        credit_account TEXT,
+        amount REAL
+      )
+    ''');
