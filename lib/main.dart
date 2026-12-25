@@ -708,7 +708,8 @@ class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
                 ],
               ),
             ),
-
+    );
+   }
   Widget _kpiCard(String label, double amount, Color color) {
     return Card(
       elevation: 2,
