@@ -1,7 +1,7 @@
 import 'dart:math';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'dart:io';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'database_helper.dart';
 import 'maintain_screen.dart';
@@ -16,16 +16,16 @@ void main() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
   }
-  runApp(const EthioPeachtreeApp());
+  runApp(const EthioTaxIfsApp());
 }
 
-class EthioPeachtreeApp extends StatelessWidget {
-  const EthioPeachtreeApp({super.key});
+class EthioTaxIfsApp extends StatelessWidget {
+  const EthioTaxIfsApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'EthioTax & Peachtree IFRS',
+      title: 'EthioTax & IFRS Accounting',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF004D40)),
@@ -36,9 +36,6 @@ class EthioPeachtreeApp extends StatelessWidget {
   }
 }
 
-// ============================================================================
-// 1. STARTUP GATE & ACTIVATION SCREEN ((Code * 5) + 3232)
-// ============================================================================
 class StartupGateScreen extends StatefulWidget {
   const StartupGateScreen({super.key});
 
@@ -52,7 +49,9 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
 
   bool _isLoading = true;
   bool _isActivated = false;
+  bool _isExpired = false;
   int _requestCode = 100000;
+  int _remainingDays = 365;
   String _errorMessage = '';
 
   @override
@@ -61,12 +60,20 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
     _checkActivationStatus();
   }
 
-  Future<void> _checkActivationStatus() async {
+  int _generateDeviceBoundCode(int cycleOffset) {
+    String hwSignature =
+        '${Platform.operatingSystem}_${Platform.localHostname}_${Platform.numberOfProcessors}_$cycleOffset';
+    int hash = hwSignature.codeUnits.fold(0, (prev, elem) => (prev * 31 + elem) & 0x7FFFFFFF);
+    int randomPart = Random().nextInt(899999);
+    int combined = ((hash + randomPart) % 900000) + 100000;
+    return combined;
+  }
+    Future<void> _checkActivationStatus() async {
     final db = await _dbHelper.database;
     final rows = await db.query('app_activation', limit: 1);
 
     if (rows.isEmpty) {
-      int generated = 100000 + Random().nextInt(900000); // 6-digit code
+      int generated = _generateDeviceBoundCode(1);
       await db.insert('app_activation', {
         'request_code': generated,
         'is_activated': 0,
@@ -75,13 +82,48 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
       setState(() {
         _requestCode = generated;
         _isActivated = false;
+        _isExpired = false;
         _isLoading = false;
       });
     } else {
       final row = rows.first;
+      int code = (row['request_code'] as int?) ?? 100000;
+      bool active = ((row['is_activated'] as int?) ?? 0) == 1;
+      String actDateStr = (row['activated_date'] as String?) ?? '';
+
+      if (active && actDateStr.isNotEmpty) {
+        DateTime? actDate = DateTime.tryParse(actDateStr);
+        if (actDate != null) {
+          int daysUsed = DateTime.now().difference(actDate).inDays;
+          if (daysUsed >= 365) {
+            int renewalCode = _generateDeviceBoundCode(daysUsed);
+            await db.update(
+              'app_activation',
+              {
+                'request_code': renewalCode,
+                'is_activated': 0,
+                'activated_date': '',
+              },
+              where: 'id = ?',
+              whereArgs: [row['id']],
+            );
+            setState(() {
+              _requestCode = renewalCode;
+              _isActivated = false;
+              _isExpired = true;
+              _isLoading = false;
+            });
+            return;
+          } else {
+            _remainingDays = 365 - daysUsed;
+          }
+        }
+      }
+
       setState(() {
-        _requestCode = (row['request_code'] as int?) ?? 100000;
-        _isActivated = ((row['is_activated'] as int?) ?? 0) == 1;
+        _requestCode = code;
+        _isActivated = active;
+        _isExpired = false;
         _isLoading = false;
       });
     }
@@ -104,6 +146,8 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
       );
       setState(() {
         _isActivated = true;
+        _isExpired = false;
+        _remainingDays = 365;
         _errorMessage = '';
       });
     } else {
@@ -112,8 +156,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
       });
     }
   }
-
-  @override
+    @override
   Widget build(BuildContext context) {
     if (_isLoading) {
       return const Scaffold(
@@ -122,7 +165,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
     }
 
     if (_isActivated) {
-      return const PeachtreeDashboardScreen();
+      return const AccountingDashboardScreen();
     }
 
     return Scaffold(
@@ -138,18 +181,26 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.lock_outline, size: 64, color: Color(0xFF004D40)),
+                  Icon(
+                    _isExpired ? Icons.update : Icons.verified_user_outlined,
+                    size: 64,
+                    color: _isExpired ? Colors.orange.shade800 : const Color(0xFF004D40),
+                  ),
                   const SizedBox(height: 12),
-                  const Text(
-                    'Software Activation Required',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  Text(
+                    _isExpired
+                        ? 'Annual License Renewal Required'
+                        : 'Device Activation Required',
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'ሲስተሙን ለመክፈት ከታች ያለውን ባለ 6-አሃዝ Request Code ኮፒ አድርገው ይላኩልን፤ የምንልክልዎትን Activation Code ከታች ያስገቡ።',
+                  Text(
+                    _isExpired
+                        ? 'የ1 ዓመት ፈቃድዎ ስለተጠናቀቀ እባክዎ ያድሱ (Renew License)። ከታች ያለውን አዲስ Request Code ይላኩልንና የምንልክልዎትን ኮድ ያስገቡ።'
+                        : 'ይህ ሲስተም ለዚህ ስልክ/ኮምፒውተር ብቻ የተቆለፈ ነው። ከታች ያለውን Request Code ኮፒ አድርገው ይላኩልን፤ የ1 ዓመት Activation Code እንልክልዎታለን።',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13.5, color: Colors.black87),
+                    style: const TextStyle(fontSize: 13.5, color: Colors.black87),
                   ),
                   const SizedBox(height: 20),
                   Container(
@@ -178,7 +229,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
                           onPressed: () {
                             Clipboard.setData(ClipboardData(text: '$_requestCode'));
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Request Code ኮፒ ተደርጓል!')),
+                              const SnackBar(content: Text('Device Request Code ኮፒ ተደርጓል!')),
                             );
                           },
                         ),
@@ -192,7 +243,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 2),
                     decoration: const InputDecoration(
-                      labelText: 'Activation Code ያስገቡ',
+                      labelText: '1-Year Activation Code ያስገቡ',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -215,7 +266,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
                       ),
                       onPressed: _verifyAndActivate,
                       icon: const Icon(Icons.vpn_key),
-                      label: const Text('Activate System (ሲስተሙን ክፈት)', style: TextStyle(fontSize: 16)),
+                      label: const Text('Activate 1-Year License', style: TextStyle(fontSize: 16)),
                     ),
                   ),
                 ],
@@ -227,18 +278,14 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
     );
   }
 }
-
-// ============================================================================
-// 2. PEACHTREE ACCOUNTING MAIN DASHBOARD & COMPANY SETUP
-// ============================================================================
-class PeachtreeDashboardScreen extends StatefulWidget {
-  const PeachtreeDashboardScreen({super.key});
+class AccountingDashboardScreen extends StatefulWidget {
+  const AccountingDashboardScreen({super.key});
 
   @override
-  State<PeachtreeDashboardScreen> createState() => _PeachtreeDashboardScreenState();
+  State<AccountingDashboardScreen> createState() => _AccountingDashboardScreenState();
 }
 
-class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
+class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
   final DatabaseHelper _dbHelper = DatabaseHelper();
 
   Map<String, dynamic>? _company;
@@ -325,8 +372,7 @@ class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
 
     if (!entities.contains(selectedEntity)) selectedEntity = entities.first;
     if (!types.contains(selectedType)) selectedType = types.first;
-
-    showDialog(
+        showDialog(
       context: context,
       barrierDismissible: _company != null,
       builder: (ctx) => StatefulBuilder(
@@ -535,7 +581,7 @@ class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Peachtree & MoR Tax Accounting'),
+        title: const Text('EthioTax & IFRS Accounting System'),
         backgroundColor: const Color(0xFF004D40),
         foregroundColor: Colors.white,
         actions: [
@@ -618,7 +664,7 @@ class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
                   ),
                   const SizedBox(height: 18),
                   const Text(
-                    'PEACHTREE NAVIGATION CENTERS',
+                    'ACCOUNTING & TAX NAVIGATION CENTERS',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
@@ -629,7 +675,7 @@ class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
                   const SizedBox(height: 8),
                                     _navTile(
                     icon: Icons.account_tree,
-                    title: '1. MAINTAIN (Peachtree Master Setup)',
+                    title: '1. MAINTAIN (Master Records & Setup)',
                     subtitle: 'Chart of Accounts, Customers, Vendors, Inventory, Fixed Assets, Employees',
                     color: Colors.blueGrey.shade800,
                     onTap: () async {
@@ -679,7 +725,7 @@ class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
                       _loadDashboard();
                     },
                   ),
-                    _navTile(
+                  _navTile(
                     icon: Icons.book,
                     title: '5. TASKS: General Journal Entry (Dr / Cr)',
                     subtitle: 'Source Document, Double-Entry Debit/Credit & Adjustments',
@@ -709,7 +755,8 @@ class _PeachtreeDashboardScreenState extends State<PeachtreeDashboardScreen> {
               ),
             ),
     );
-   }
+  }
+
   Widget _kpiCard(String label, double amount, Color color) {
     return Card(
       elevation: 2,
@@ -840,11 +887,12 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
     _recalculate();
     _loadRuns();
   }
-    @override
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Peachtree Payroll Entry (2,000+)'),
+        title: const Text('Payroll & Pension Entry (2,000+)'),
         backgroundColor: Colors.deepPurple.shade700,
         foregroundColor: Colors.white,
       ),
@@ -954,4 +1002,3 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
     );
   }
 }
-
