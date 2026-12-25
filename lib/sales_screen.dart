@@ -126,7 +126,7 @@ class _SalesScreenState extends State<SalesScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Peachtree Sales / Invoicing'),
+        title: const Text('Sales & Invoicing (ሽያጭ)'),
         backgroundColor: const Color(0xFF004D40),
         foregroundColor: Colors.white,
       ),
