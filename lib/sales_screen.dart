@@ -59,15 +59,21 @@ class _SalesScreenState extends State<SalesScreen> {
 
   Future<void> _loadData() async {
     final db = await _dbHelper.database;
-    final compRows = await db.query('company', limit: 1);
-    _company = compRows.isNotEmpty ? compRows.first : null;
-    _customers = await db.query('customers', orderBy: 'name ASC');
-    _coa = await db.query('chart_of_accounts', orderBy: 'account_id ASC');
-    _salesList = await db.query('sales', orderBy: 'id DESC');
+    int compId = DatabaseHelper.currentCompanyId;
 
-    if (_customers.isNotEmpty && _selectedCustomer == null) {
-      _selectedCustomer = _customers.first;
-      _whtRate = (_selectedCustomer!['wht_rate'] as num?)?.toDouble() ?? 0.03;
+    final compRows = await db.query('company', where: 'id = ?', whereArgs: [compId], limit: 1);
+    _company = compRows.isNotEmpty ? compRows.first : null;
+    _customers = await db.query('customers', where: 'company_id = ?', whereArgs: [compId], orderBy: 'name ASC');
+    _coa = await db.query('chart_of_accounts', where: 'company_id = ?', whereArgs: [compId], orderBy: 'account_id ASC');
+    _salesList = await db.query('sales', where: 'company_id = ?', whereArgs: [compId], orderBy: 'id DESC');
+
+    if (_customers.isNotEmpty) {
+      if (_selectedCustomer == null || !_customers.any((c) => c['id'] == _selectedCustomer!['id'])) {
+        _selectedCustomer = _customers.first;
+        _whtRate = (_selectedCustomer!['wht_rate'] as num?)?.toDouble() ?? 0.03;
+      }
+    } else {
+      _selectedCustomer = null;
     }
     setState(() {});
   }
@@ -82,8 +88,7 @@ class _SalesScreenState extends State<SalesScreen> {
       _netReceivable = amt + vat - wht;
     });
   }
-
-  void _showQuickAddCustomerDialog() {
+    void _showQuickAddCustomerDialog() {
     final cidCtrl = TextEditingController(text: 'CUST-${_customers.length + 101}');
     final nameCtrl = TextEditingController();
     final tinCtrl = TextEditingController();
@@ -117,23 +122,18 @@ class _SalesScreenState extends State<SalesScreen> {
                 const SizedBox(height: 8),
                 TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'Address', border: OutlineInputBorder(), isDense: true)),
                 const SizedBox(height: 8),
+                TextField(controller: begBalCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Beginning A/R Balance (ETB)', border: OutlineInputBorder(), isDense: true)),
+                const SizedBox(height: 8),
                 DropdownButtonFormField<double>(
                   value: whtRate,
-                  decoration: const InputDecoration(labelText: 'WHT Rate (3%, 0%, 30%)', border: OutlineInputBorder(), isDense: true),
+                  decoration: const InputDecoration(labelText: 'WHT Rate', border: OutlineInputBorder(), isDense: true),
                   items: const [
-                    DropdownMenuItem(value: 0.03, child: Text('3% WHT')),
-                    DropdownMenuItem(value: 0.0, child: Text('0% WHT')),
-                    DropdownMenuItem(value: 0.30, child: Text('30% WHT')),
+                    DropdownMenuItem(value: 0.03, child: Text('3% Withholding Tax')),
+                    DropdownMenuItem(value: 0.0, child: Text('0% Exempt')),
                   ],
                   onChanged: (v) {
                     if (v != null) setDState(() => whtRate = v);
                   },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: begBalCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Beginning Balance (ETB)', border: OutlineInputBorder(), isDense: true),
                 ),
               ],
             ),
@@ -141,157 +141,115 @@ class _SalesScreenState extends State<SalesScreen> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF004D40), foregroundColor: Colors.white),
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.teal.shade700, foregroundColor: Colors.white),
               onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty) return;
+                if (nameCtrl.text.trim().isEmpty || tinCtrl.text.trim().isEmpty) return;
                 final db = await _dbHelper.database;
                 await db.insert('customers', {
+                  'company_id': DatabaseHelper.currentCompanyId,
                   'customer_id': cidCtrl.text.trim(),
                   'name': nameCtrl.text.trim(),
                   'tin_no': tinCtrl.text.trim(),
                   'vat_reg_no': vatCtrl.text.trim(),
-                  'phone': phoneCtrl.text.trim(),
+                  'phone_no': phoneCtrl.text.trim(),
                   'email': emailCtrl.text.trim(),
                   'address': addrCtrl.text.trim(),
-                  'wht_rate': whtRate,
                   'beginning_balance': double.tryParse(begBalCtrl.text) ?? 0.0,
+                  'wht_rate': whtRate,
                 });
                 if (mounted) Navigator.pop(ctx);
                 await _loadData();
-                setState(() {
-                  _selectedCustomer = _customers.firstWhere((c) => c['customer_id'] == cidCtrl.text.trim());
-                  _whtRate = whtRate;
-                  _recalculate();
-                });
               },
-              child: const Text('Save & Select'),
+              child: const Text('Save Customer'),
             ),
           ],
         ),
       ),
     );
-  }
-    void _showQrReceiptDialog(Map<String, dynamic> saleRecord) {
-    String sellerName = (_company?['name'] as String?) ?? 'Seller Company';
-    String sellerTin = (_company?['tin_no'] as String?) ?? 'N/A';
-    String qrData = (saleRecord['qr_payload'] as String?) ?? '';
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Official Sales Receipt & QR Code', textAlign: TextAlign.center),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(sellerName.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF004D40))),
-              Text('Seller TIN: $sellerTin', style: const TextStyle(fontSize: 12)),
-              const Divider(),
-              Text('Buyer: ${saleRecord['customer_name']} (${saleRecord['customer_id']})', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-              Text('Buyer TIN: ${saleRecord['customer_tin'] ?? '-'}', style: const TextStyle(fontSize: 12)),
-              Text('Date: ${saleRecord['date']} | Inv: ${saleRecord['invoice_no']} | FS: ${saleRecord['fs_no']}', style: const TextStyle(fontSize: 12)),
-              const SizedBox(height: 6),
-              Text('Item: ${saleRecord['item_name']}', style: const TextStyle(fontSize: 12.5)),
-              Text('Sale Amount: ${(saleRecord['amount'] as num).toStringAsFixed(2)} ETB', style: const TextStyle(fontSize: 12.5)),
-              Text('VAT (15%): ${(saleRecord['vat_amount'] as num).toStringAsFixed(2)} ETB | WHT: ${(saleRecord['wht_amount'] as num).toStringAsFixed(2)} ETB', style: const TextStyle(fontSize: 12.5)),
-              Text('Net Total: ${(saleRecord['total_amount'] as num).toStringAsFixed(2)} ETB', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: 170,
-                height: 170,
-                child: QrImageView(
-                  data: qrData,
-                  version: QrVersions.auto,
-                  size: 170.0,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text('Archived in Source Documents until: ${saleRecord['saved_until']}', style: const TextStyle(fontSize: 11, color: Colors.teal)),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Save in Vault (10+ Yrs)'),
-          ),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white),
-            onPressed: () {
-              ExportService.exportAndPrintPdf(
-                company: _company,
-                reportTitle: 'SALES INVOICE & FISCAL RECEIPT (FS: ${saleRecord['fs_no']})',
-                periodLabel: 'Date: ${saleRecord['date']} | Invoice No: ${saleRecord['invoice_no']}',
-                lines: [
-                  ReportExportLine(label: 'Buyer: ${saleRecord['customer_name']} (ID: ${saleRecord['customer_id']}, TIN: ${saleRecord['customer_tin']})', amount: 0, isSectionHeader: true),
-                  ReportExportLine(label: 'Item Description: ${saleRecord['item_name']}', amount: (saleRecord['amount'] as num).toDouble()),
-                  ReportExportLine(label: 'Output VAT (${saleRecord['vat_type']})', amount: (saleRecord['vat_amount'] as num).toDouble()),
-                  ReportExportLine(label: 'Withholding Tax (${((saleRecord['wht_rate'] as num) * 100).toStringAsFixed(0)}%)', amount: (saleRecord['wht_amount'] as num).toDouble()),
-                  ReportExportLine(label: 'Net Invoice Total (ETB)', amount: (saleRecord['total_amount'] as num).toDouble(), isBold: true),
-                ],
-              );
-            },
-            icon: const Icon(Icons.print, size: 16),
-            label: const Text('Print Receipt'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _saveSale() async {
+    }
+    Future<void> _saveSale() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_selectedCustomer == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select or Quick Add a Customer first!')));
+
+    double amt = double.tryParse(_amountCtrl.text) ?? 0.0;
+    double d1 = double.tryParse(_drAmt1Ctrl.text) ?? 0.0;
+    double d2 = double.tryParse(_drAmt2Ctrl.text) ?? 0.0;
+    double d3 = double.tryParse(_drAmt3Ctrl.text) ?? 0.0;
+    double c1 = double.tryParse(_crAmt1Ctrl.text) ?? 0.0;
+    double c2 = double.tryParse(_crAmt2Ctrl.text) ?? 0.0;
+    double c3 = double.tryParse(_crAmt3Ctrl.text) ?? 0.0;
+    double c4 = double.tryParse(_crAmt4Ctrl.text) ?? 0.0;
+
+    double totalDr = d1 + d2 + d3;
+    double totalCr = c1 + c2 + c3 + c4;
+
+    if ((totalDr > 0 || totalCr > 0) && (totalDr - totalCr).abs() > 0.01) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('የ7ቱ Accounts ድምር እኩል አይደለም! Total Debit (${totalDr.toStringAsFixed(2)}) != Total Credit (${totalCr.toStringAsFixed(2)})'),
+          backgroundColor: Colors.red,
+        ),
+      );
       return;
     }
 
-    double amt = double.parse(_amountCtrl.text);
     String dateStr = '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
-    String savedUntil = '${_selectedDate.year + 10}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
-
-    String sellerName = (_company?['name'] as String?) ?? 'Seller';
-    String sellerTin = (_company?['tin_no'] as String?) ?? '-';
-    String buyerName = (_selectedCustomer!['name'] as String?) ?? 'Buyer';
-    String buyerTin = (_selectedCustomer!['tin_no'] as String?) ?? '-';
-
-    String qrPayload =
-        'SELLER:$sellerName(TIN:$sellerTin)|BUYER:$buyerName(TIN:$buyerTin)|DATE:$dateStr|INV:${_invoiceCtrl.text.trim()}|FS:${_fsNoCtrl.text.trim()}|ITEM:${_itemNameCtrl.text.trim()}|VAL:${amt.toStringAsFixed(2)}|VAT:${_vatAmount.toStringAsFixed(2)}|WHT:${_whtAmount.toStringAsFixed(2)}';
-
-    final record = {
-      'date': dateStr,
-      'customer_id': _selectedCustomer!['customer_id'],
-      'customer_name': buyerName,
-      'customer_tin': buyerTin,
-      'invoice_no': _invoiceCtrl.text.trim(),
-      'fs_no': _fsNoCtrl.text.trim(),
-      'item_name': _itemNameCtrl.text.trim(),
-      'amount': amt,
-      'vat_type': _vatType,
-      'vat_amount': _vatAmount,
-      'wht_rate': _whtRate,
-      'wht_amount': _whtAmount,
-      'total_amount': _netReceivable,
-      'dr_acc_1': _drAcc1 ?? '',
-      'dr_amt_1': double.tryParse(_drAmt1Ctrl.text) ?? 0.0,
-      'dr_acc_2': _drAcc2 ?? '',
-      'dr_amt_2': double.tryParse(_drAmt2Ctrl.text) ?? 0.0,
-      'dr_acc_3': _drAcc3 ?? '',
-      'dr_amt_3': double.tryParse(_drAmt3Ctrl.text) ?? 0.0,
-      'cr_acc_1': _crAcc1 ?? '',
-      'cr_amt_1': double.tryParse(_crAmt1Ctrl.text) ?? 0.0,
-      'cr_acc_2': _crAcc2 ?? '',
-      'cr_amt_2': double.tryParse(_crAmt2Ctrl.text) ?? 0.0,
-      'cr_acc_3': _crAcc3 ?? '',
-      'cr_amt_3': double.tryParse(_crAmt3Ctrl.text) ?? 0.0,
-      'cr_acc_4': _crAcc4 ?? '',
-      'cr_amt_4': double.tryParse(_crAmt4Ctrl.text) ?? 0.0,
-      'qr_payload': qrPayload,
-      'saved_until': savedUntil,
-    };
 
     final db = await _dbHelper.database;
-    await db.insert('sales', record);
+    int compId = DatabaseHelper.currentCompanyId;
+
+    await db.insert('sales', {
+      'company_id': compId,
+      'date': dateStr,
+      'invoice_no': _invoiceCtrl.text.trim(),
+      'fs_no': _fsNoCtrl.text.trim(),
+      'customer_id': _selectedCustomer?['customer_id'] ?? '',
+      'customer_name': _selectedCustomer?['name'] ?? 'Walk-in Customer',
+      'customer_tin': _selectedCustomer?['tin_no'] ?? '',
+      'item_name': _itemNameCtrl.text.trim(),
+      'vat_type': _vatType,
+      'amount': amt,
+      'vat_amount': _vatAmount,
+      'wht_amount': _whtAmount,
+      'net_receivable': _netReceivable,
+      'dr_acc_1': _drAcc1 ?? '',
+      'dr_amt_1': d1,
+      'dr_acc_2': _drAcc2 ?? '',
+      'dr_amt_2': d2,
+      'dr_acc_3': _drAcc3 ?? '',
+      'dr_amt_3': d3,
+      'cr_acc_1': _crAcc1 ?? '',
+      'cr_amt_1': c1,
+      'cr_acc_2': _crAcc2 ?? '',
+      'cr_amt_2': c2,
+      'cr_acc_3': _crAcc3 ?? '',
+      'cr_amt_3': c3,
+      'cr_acc_4': _crAcc4 ?? '',
+      'cr_amt_4': c4,
+    });
+
+    Future<void> postLine(String? accStr, double dr, double cr) async {
+      if (accStr == null || accStr.isEmpty || (dr == 0 && cr == 0)) return;
+      final parts = accStr.split(' - ');
+      await db.insert('journal_entries', {
+        'company_id': compId,
+        'date': dateStr,
+        'ref_no': _invoiceCtrl.text.trim(),
+        'source_doc': 'Sales Invoice / FS #${_fsNoCtrl.text.trim()}',
+        'account_id': parts.first.trim(),
+        'account_name': parts.length > 1 ? parts[1].trim() : accStr,
+        'description': 'Sale to ${_selectedCustomer?['name'] ?? 'Customer'} - ${_itemNameCtrl.text.trim()}',
+        'debit': dr,
+        'credit': cr,
+      });
+    }
+
+    await postLine(_drAcc1, d1, 0);
+    await postLine(_drAcc2, d2, 0);
+    await postLine(_drAcc3, d3, 0);
+    await postLine(_crAcc1, 0, c1);
+    await postLine(_crAcc2, 0, c2);
+    await postLine(_crAcc3, 0, c3);
+    await postLine(_crAcc4, 0, c4);
 
     _invoiceCtrl.clear();
     _fsNoCtrl.clear();
@@ -308,14 +266,46 @@ class _SalesScreenState extends State<SalesScreen> {
     await _loadData();
 
     if (mounted) {
-      _showQrReceiptDialog(record);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('የሽያጭ ደረሰኝና 7ቱ Accounts በትክክል ተመዝግበዋል!'), backgroundColor: Colors.green),
+      );
     }
   }
-    Widget _coaLineRow(String label, String? selectedVal, ValueChanged<String?> onChanged, TextEditingController amtCtrl, Color badgeColor) {
-    List<String> coaItems = _coa.map((a) => '${a['account_id']} - ${a['account_name']}').toList();
-    if (selectedVal != null && !coaItems.contains(selectedVal)) {
-      selectedVal = null;
-    }
+
+  void _showQrInvoiceDialog(Map<String, dynamic> sale) {
+    String qrData = 'SELLER:${_company?['name'] ?? ''}|TIN:${_company?['tin_no'] ?? ''}|INV:${sale['invoice_no']}|FS:${sale['fs_no']}|BUYER:${sale['customer_name']}|BTIN:${sale['customer_tin']}|AMT:${sale['amount']}|VAT:${sale['vat_amount']}|WHT:${sale['wht_amount']}|DATE:${sale['date']}';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('E-Invoice QR: ${sale['invoice_no']}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 190,
+              height: 190,
+              child: QrImageView(data: qrData, version: QrVersions.auto, size: 190),
+            ),
+            const SizedBox(height: 8),
+            Text('Customer: ${sale['customer_name']} (TIN: ${sale['customer_tin']})', style: const TextStyle(fontSize: 12)),
+            Text('FS No: ${sale['fs_no']} | Net: ${(sale['net_receivable'] as num).toStringAsFixed(2)} ETB', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+    Widget _accountRow({
+    required String label,
+    required String? selectedValue,
+    required TextEditingController amtCtrl,
+    required ValueChanged<String?> onChanged,
+  }) {
+    final coaItems = _coa.map((a) => '${a['account_id']} - ${a['account_name']}').toList();
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
@@ -323,15 +313,17 @@ class _SalesScreenState extends State<SalesScreen> {
           Expanded(
             flex: 3,
             child: DropdownButtonFormField<String>(
-              value: selectedVal,
+              value: coaItems.contains(selectedValue) ? selectedValue : null,
               isExpanded: true,
               decoration: InputDecoration(
                 labelText: label,
-                labelStyle: TextStyle(color: badgeColor, fontWeight: FontWeight.w600, fontSize: 12),
                 border: const OutlineInputBorder(),
                 isDense: true,
               ),
-              items: coaItems.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontSize: 12)))).toList(),
+              items: [
+                const DropdownMenuItem<String>(value: null, child: Text('-- Select COA Account --', style: TextStyle(fontSize: 11.5, color: Colors.grey))),
+                ...coaItems.map((str) => DropdownMenuItem(value: str, child: Text(str, style: const TextStyle(fontSize: 11.5)))),
+              ],
               onChanged: onChanged,
             ),
           ),
@@ -340,9 +332,13 @@ class _SalesScreenState extends State<SalesScreen> {
             flex: 2,
             child: TextField(
               controller: amtCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'ETB', border: OutlineInputBorder(), isDense: true),
+              keyboardType: TextInputType.number,
               onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Amount',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
             ),
           ),
         ],
@@ -350,51 +346,68 @@ class _SalesScreenState extends State<SalesScreen> {
     );
   }
 
-  List<Map<String, dynamic>> _buildLiveJournalRows() {
-    String dateStr = '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
-    List<Map<String, dynamic>> rows = [];
-
-    void addRow(String? acc, TextEditingController ctrl, bool isDebit) {
-      double v = double.tryParse(ctrl.text) ?? 0.0;
-      if ((acc != null && acc.isNotEmpty) || v > 0) {
-        rows.add({
-          'date': dateStr,
-          'account': acc ?? 'Select Account',
-          'dr': isDebit ? v : 0.0,
-          'cr': isDebit ? 0.0 : v,
-        });
-      }
-    }
-
-    addRow(_drAcc1, _drAmt1Ctrl, true);
-    addRow(_drAcc2, _drAmt2Ctrl, true);
-    addRow(_drAcc3, _drAmt3Ctrl, true);
-    addRow(_crAcc1, _crAmt1Ctrl, false);
-    addRow(_crAcc2, _crAmt2Ctrl, false);
-    addRow(_crAcc3, _crAmt3Ctrl, false);
-    addRow(_crAcc4, _crAmt4Ctrl, false);
-    return rows;
-  }
-
   @override
   Widget build(BuildContext context) {
     String dateStr = '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
-    final journalRows = _buildLiveJournalRows();
+
+    double totalDr = (double.tryParse(_drAmt1Ctrl.text) ?? 0) +
+        (double.tryParse(_drAmt2Ctrl.text) ?? 0) +
+        (double.tryParse(_drAmt3Ctrl.text) ?? 0);
+    double totalCr = (double.tryParse(_crAmt1Ctrl.text) ?? 0) +
+        (double.tryParse(_crAmt2Ctrl.text) ?? 0) +
+        (double.tryParse(_crAmt3Ctrl.text) ?? 0) +
+        (double.tryParse(_crAmt4Ctrl.text) ?? 0);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Sales & Invoicing (ሽያጭ)'),
+        title: const Text('Sales / Invoicing (7 Accounts)'),
         backgroundColor: Colors.teal.shade700,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.print),
+            tooltip: 'Print Sales Register',
+            onPressed: () {
+              ExportService.exportAndPrintPdf(
+                company: _company,
+                reportTitle: 'SALES & OUTPUT VAT REGISTER',
+                periodLabel: 'As of $dateStr',
+                lines: _salesList
+                    .map((s) => ReportExportLine(
+                          label: '${s['date']} | Inv:${s['invoice_no']} FS:${s['fs_no']} - ${s['customer_name']} (VAT: ${(s['vat_amount'] as num).toStringAsFixed(2)})',
+                          amount: (s['amount'] as num).toDouble(),
+                        ))
+                    .toList(),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.table_view),
+            tooltip: 'Export Excel',
+            onPressed: () {
+              ExportService.exportToExcel(
+                company: _company,
+                reportTitle: 'SALES & OUTPUT VAT REGISTER',
+                periodLabel: 'As of $dateStr',
+                lines: _salesList
+                    .map((s) => ReportExportLine(
+                          label: '${s['date']} | Inv:${s['invoice_no']} | FS:${s['fs_no']} | ${s['customer_name']} | TIN:${s['customer_tin']} | VAT:${s['vat_amount']} | WHT:${s['wht_amount']}',
+                          amount: (s['amount'] as num).toDouble(),
+                        ))
+                    .toList(),
+              );
+            },
+          ),
+        ],
       ),
-      body: SingleChildScrollView(
+            body: SingleChildScrollView(
         padding: const EdgeInsets.all(12),
         child: Column(
           children: [
             Card(
               elevation: 3,
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(12),
                 child: Form(
                   key: _formKey,
                   child: Column(
@@ -404,62 +417,41 @@ class _SalesScreenState extends State<SalesScreen> {
                         children: [
                           Expanded(
                             child: DropdownButtonFormField<Map<String, dynamic>>(
-                              value: _selectedCustomer,
+                              value: _customers.contains(_selectedCustomer) ? _selectedCustomer : null,
                               isExpanded: true,
                               decoration: const InputDecoration(
-                                labelText: 'Customer Name & ID *',
+                                labelText: 'Select Customer (From Maintain) *',
                                 border: OutlineInputBorder(),
                                 isDense: true,
                               ),
                               items: _customers
                                   .map((c) => DropdownMenuItem(
                                         value: c,
-                                        child: Text('${c['customer_id']} - ${c['name']}', style: const TextStyle(fontSize: 13)),
+                                        child: Text('${c['customer_id']} - ${c['name']} (TIN: ${c['tin_no']})', style: const TextStyle(fontSize: 12.5)),
                                       ))
                                   .toList(),
                               onChanged: (val) {
                                 setState(() {
                                   _selectedCustomer = val;
-                                  if (val != null) {
-                                    _whtRate = (val['wht_rate'] as num?)?.toDouble() ?? 0.03;
-                                    _recalculate();
-                                  }
+                                  _whtRate = (val?['wht_rate'] as num?)?.toDouble() ?? 0.03;
+                                  _recalculate();
                                 });
                               },
                             ),
                           ),
                           const SizedBox(width: 6),
-                          IconButton(
-                            icon: const Icon(Icons.person_add, color: Colors.teal),
-                            tooltip: 'Quick Add Customer',
+                          IconButton.filled(
+                            style: IconButton.styleFrom(backgroundColor: Colors.teal.shade700),
                             onPressed: _showQuickAddCustomerDialog,
+                            icon: const Icon(Icons.person_add, color: Colors.white),
+                            tooltip: 'Quick Add Customer',
                           ),
                         ],
                       ),
                       const SizedBox(height: 10),
                       Row(
                         children: [
-                          Expanded(
-                            child: TextFormField(
-                              controller: _invoiceCtrl,
-                              decoration: const InputDecoration(labelText: 'Invoice No *', border: OutlineInputBorder(), isDense: true),
-                              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _fsNoCtrl,
-                              decoration: const InputDecoration(labelText: 'FS No *', border: OutlineInputBorder(), isDense: true),
-                              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                            ),
-                          ),
-                        ],
-                      ),
-                                            const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(child: Text('Date: $dateStr', style: const TextStyle(fontWeight: FontWeight.bold))),
+                          Expanded(child: Text('Invoice Date: $dateStr', style: const TextStyle(fontWeight: FontWeight.bold))),
                           TextButton.icon(
                             onPressed: () async {
                               final picked = await showDatePicker(
@@ -476,32 +468,46 @@ class _SalesScreenState extends State<SalesScreen> {
                         ],
                       ),
                       const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _invoiceCtrl,
+                              decoration: const InputDecoration(labelText: 'Sales Invoice No *', border: OutlineInputBorder(), isDense: true),
+                              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _fsNoCtrl,
+                              decoration: const InputDecoration(labelText: 'Cash Register FS No *', border: OutlineInputBorder(), isDense: true),
+                              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
                       TextFormField(
                         controller: _itemNameCtrl,
-                        decoration: const InputDecoration(labelText: 'Item Name / Description *', border: OutlineInputBorder(), isDense: true),
+                        decoration: const InputDecoration(labelText: 'Item / Service Description *', border: OutlineInputBorder(), isDense: true),
                         validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
                       ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        controller: _amountCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Sale Amount (ETB) *', border: OutlineInputBorder(), isDense: true),
-                        onChanged: (_) => _recalculate(),
-                        validator: (v) => double.tryParse(v ?? '') == null ? 'Enter valid amount' : null,
-                      ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       Row(
                         children: [
                           Expanded(
                             child: DropdownButtonFormField<String>(
                               value: _vatType,
-                              decoration: const InputDecoration(labelText: 'VAT Option', border: OutlineInputBorder(), isDense: true),
-                              items: ['Standard 15%', 'Zero-Rated 0%', 'Exempt']
-                                  .map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontSize: 12.5))))
-                                  .toList(),
+                              decoration: const InputDecoration(labelText: 'VAT Category', border: OutlineInputBorder(), isDense: true),
+                              items: const [
+                                DropdownMenuItem(value: 'Standard 15%', child: Text('Standard 15% VAT')),
+                                DropdownMenuItem(value: 'Zero-Rated 0%', child: Text('Zero-Rated 0% (Export)')),
+                                DropdownMenuItem(value: 'Exempt', child: Text('VAT Exempt')),
+                              ],
                               onChanged: (v) {
                                 if (v != null) {
-                                  setState(() => _vatType = v);
+                                  _vatType = v;
                                   _recalculate();
                                 }
                               },
@@ -511,15 +517,14 @@ class _SalesScreenState extends State<SalesScreen> {
                           Expanded(
                             child: DropdownButtonFormField<double>(
                               value: _whtRate,
-                              decoration: const InputDecoration(labelText: 'Standard WHT', border: OutlineInputBorder(), isDense: true),
+                              decoration: const InputDecoration(labelText: 'WHT Receivable', border: OutlineInputBorder(), isDense: true),
                               items: const [
-                                DropdownMenuItem(value: 0.03, child: Text('3% WHT')),
-                                DropdownMenuItem(value: 0.0, child: Text('0% WHT')),
-                                DropdownMenuItem(value: 0.30, child: Text('30% WHT')),
+                                DropdownMenuItem(value: 0.03, child: Text('3% WHT Deducted')),
+                                DropdownMenuItem(value: 0.0, child: Text('0% No WHT')),
                               ],
                               onChanged: (v) {
                                 if (v != null) {
-                                  setState(() => _whtRate = v);
+                                  _whtRate = v;
                                   _recalculate();
                                 }
                               },
@@ -527,27 +532,69 @@ class _SalesScreenState extends State<SalesScreen> {
                           ),
                         ],
                       ),
-                      const Divider(height: 20),
-                      const Text('Linked Chart of Accounts (3 Debit + 4 Credit)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.teal)),
                       const SizedBox(height: 8),
-                      _coaLineRow('Dr Account 1 (Cash / A/R)', _drAcc1, (v) => setState(() => _drAcc1 = v), _drAmt1Ctrl, Colors.blue.shade800),
-                      _coaLineRow('Dr Account 2 (COGS / WHT)', _drAcc2, (v) => setState(() => _drAcc2 = v), _drAmt2Ctrl, Colors.blue.shade800),
-                      _coaLineRow('Dr Account 3 (Other Dr)', _drAcc3, (v) => setState(() => _drAcc3 = v), _drAmt3Ctrl, Colors.blue.shade800),
-                      _coaLineRow('Cr Account 1 (Sales Revenue)', _crAcc1, (v) => setState(() => _crAcc1 = v), _crAmt1Ctrl, Colors.deepOrange.shade800),
-                      _coaLineRow('Cr Account 2 (VAT Payable)', _crAcc2, (v) => setState(() => _crAcc2 = v), _crAmt2Ctrl, Colors.deepOrange.shade800),
-                      _coaLineRow('Cr Account 3 (Inventory)', _crAcc3, (v) => setState(() => _crAcc3 = v), _crAmt3Ctrl, Colors.deepOrange.shade800),
-                      _coaLineRow('Cr Account 4 (WHT / Other Cr)', _crAcc4, (v) => setState(() => _crAcc4 = v), _crAmt4Ctrl, Colors.deepOrange.shade800),
+                      TextFormField(
+                        controller: _amountCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Sales Amount Before VAT (ETB) *', border: OutlineInputBorder(), isDense: true),
+                        onChanged: (_) => _recalculate(),
+                        validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0 ? 'Enter amount' : null,
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: Colors.teal.shade50, borderRadius: BorderRadius.circular(8)),
+                        child: Column(
+                          children: [
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Output VAT (15%):'), Text('${_vatAmount.toStringAsFixed(2)} ETB')]),
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Less: 3% WHT Receivable:'), Text('- ${_whtAmount.toStringAsFixed(2)} ETB')]),
+                            const Divider(),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Net Cash / A/R Receivable:', style: TextStyle(fontWeight: FontWeight.bold)),
+                                Text('${_netReceivable.toStringAsFixed(2)} ETB', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal)),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                                            const Divider(height: 22),
+                      const Text(
+                        '7 ACCOUNTS LINKED TO CHART OF ACCOUNTS (3 DEBITS + 4 CREDITS)',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF004D40)),
+                      ),
+                      const SizedBox(height: 8),
+                      _accountRow(label: '1. Debit Account (Cash / Bank / A/R)', selectedValue: _drAcc1, amtCtrl: _drAmt1Ctrl, onChanged: (v) => setState(() => _drAcc1 = v)),
+                      _accountRow(label: '2. Debit Account (3% WHT Receivable)', selectedValue: _drAcc2, amtCtrl: _drAmt2Ctrl, onChanged: (v) => setState(() => _drAcc2 = v)),
+                      _accountRow(label: '3. Debit Account (COGS / Discount)', selectedValue: _drAcc3, amtCtrl: _drAmt3Ctrl, onChanged: (v) => setState(() => _drAcc3 = v)),
                       const Divider(),
-                      Text('Output VAT: ${_vatAmount.toStringAsFixed(2)} ETB | WHT: ${_whtAmount.toStringAsFixed(2)} ETB | Net Total: ${_netReceivable.toStringAsFixed(2)} ETB',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                      _accountRow(label: '4. Credit Account (Sales Revenue)', selectedValue: _crAcc1, amtCtrl: _crAmt1Ctrl, onChanged: (v) => setState(() => _crAcc1 = v)),
+                      _accountRow(label: '5. Credit Account (15% Output VAT)', selectedValue: _crAcc2, amtCtrl: _crAmt2Ctrl, onChanged: (v) => setState(() => _crAcc2 = v)),
+                      _accountRow(label: '6. Credit Account (Inventory Reduction)', selectedValue: _crAcc3, amtCtrl: _crAmt3Ctrl, onChanged: (v) => setState(() => _crAcc3 = v)),
+                      _accountRow(label: '7. Credit Account (Other Income / Freight)', selectedValue: _crAcc4, amtCtrl: _crAmt4Ctrl, onChanged: (v) => setState(() => _crAcc4 = v)),
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: (totalDr - totalCr).abs() < 0.01 ? Colors.green.shade50 : Colors.red.shade50,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Total Dr: ${totalDr.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                            Text('Total Cr: ${totalCr.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                          ],
+                        ),
+                      ),
                       const SizedBox(height: 12),
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
                           style: ElevatedButton.styleFrom(backgroundColor: Colors.teal.shade700, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
                           onPressed: _saveSale,
-                          icon: const Icon(Icons.qr_code_2),
-                          label: const Text('Post to Sale Invoice & Generate QR Receipt'),
+                          icon: const Icon(Icons.save),
+                          label: const Text('Post Sales Invoice & 7 COA Entries'),
                         ),
                       ),
                     ],
@@ -555,75 +602,26 @@ class _SalesScreenState extends State<SalesScreen> {
                 ),
               ),
             ),
-                      const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Journal Entry Preview (4-Column Table)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo)),
-                    const SizedBox(height: 6),
-                    Table(
-                      border: TableBorder.all(color: Colors.grey.shade400),
-                      columnWidths: const {
-                        0: FlexColumnWidth(1.3),
-                        1: FlexColumnWidth(2.4),
-                        2: FlexColumnWidth(1.1),
-                        3: FlexColumnWidth(1.1),
-                      },
-                      children: [
-                        TableRow(
-                          decoration: BoxDecoration(color: Colors.teal.shade50),
-                          children: const [
-                            Padding(padding: EdgeInsets.all(6), child: Text('Date', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                            Padding(padding: EdgeInsets.all(6), child: Text('Account', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                            Padding(padding: EdgeInsets.all(6), child: Text('Dr', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                            Padding(padding: EdgeInsets.all(6), child: Text('Cr', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                          ],
-                        ),
-                        ...journalRows.map((r) => TableRow(
-                              children: [
-                                Padding(padding: const EdgeInsets.all(6), child: Text(r['date'], style: const TextStyle(fontSize: 11))),
-                                Padding(padding: const EdgeInsets.all(6), child: Text(r['account'], style: const TextStyle(fontSize: 11))),
-                                Padding(padding: const EdgeInsets.all(6), child: Text((r['dr'] as double).toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontSize: 11))),
-                                Padding(padding: const EdgeInsets.all(6), child: Text((r['cr'] as double).toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontSize: 11))),
-                              ],
-                            )),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
+                        const SizedBox(height: 12),
             const Align(
               alignment: Alignment.centerLeft,
-              child: Text('Posted Sales Invoices (Tap QR Icon for Receipt)', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: Text('Posted Sales Invoices (Tap QR for E-Invoice)', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
             const SizedBox(height: 6),
-            ListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _salesList.length,
-              itemBuilder: (ctx, i) {
-                final s = _salesList[i];
-                return Card(
+            ..._salesList.map((s) => Card(
                   child: ListTile(
-                    title: Text('${s['customer_name']} | Inv: ${s['invoice_no']} | FS: ${s['fs_no']}'),
-                    subtitle: Text('Date: ${s['date']} | Sale: ${s['amount']} | VAT: ${(s['vat_amount'] as num).toStringAsFixed(2)}'),
+                    dense: true,
+                    title: Text('${s['invoice_no']} - ${s['customer_name']} (FS: ${s['fs_no']})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text('${s['date']} | Amt: ${s['amount']} | VAT: ${s['vat_amount']} | WHT: ${s['wht_amount']}'),
                     trailing: IconButton(
-                      icon: const Icon(Icons.qr_code, color: Colors.teal),
-                      onPressed: () => _showQrReceiptDialog(s),
+                      icon: const Icon(Icons.qr_code_2, color: Color(0xFF004D40)),
+                      onPressed: () => _showQrInvoiceDialog(s),
                     ),
                   ),
-                );
-              },
-            ),
+                )),
           ],
         ),
       ),
     );
   }
 }
-
