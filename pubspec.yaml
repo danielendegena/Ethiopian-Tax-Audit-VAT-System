@@ -39,6 +39,9 @@ dependencies:
 
   # File Sharing
   share_plus: ^10.1.4
+  # QR Code Generator for Receipts
+  qr_flutter: ^4.1.0
+  
 
 dev_dependencies:
   flutter_test:
