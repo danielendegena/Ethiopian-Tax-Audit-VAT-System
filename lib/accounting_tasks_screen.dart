@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'database_helper.dart';
-import 'export_service.dart';
 
 class AccountingTasksScreen extends StatefulWidget {
   const AccountingTasksScreen({super.key});
@@ -9,414 +9,609 @@ class AccountingTasksScreen extends StatefulWidget {
   State<AccountingTasksScreen> createState() => _AccountingTasksScreenState();
 }
 
-class _AccountingTasksScreenState extends State<AccountingTasksScreen> {
-  final DatabaseHelper _dbHelper = DatabaseHelper();
+class _AccountingTasksScreenState extends State<AccountingTasksScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  final DatabaseHelper dbHelper = DatabaseHelper.instance;
+  final NumberFormat fmt = NumberFormat('#,##0.00');
 
-  Map<String, dynamic>? _company;
-  List<Map<String, dynamic>> _coa = [];
-  List<Map<String, dynamic>> _entries = [];
+  List<Map<String, dynamic>> accounts = [];
+  List<Map<String, dynamic>> recentJournal = [];
+  List<Map<String, dynamic>> reconHistory = [];
 
-  DateTime _entryDate = DateTime.now();
-  final TextEditingController _refCtrl = TextEditingController();
-  final TextEditingController _descCtrl = TextEditingController();
+  final jDateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
+  String? selectedAccountId;
+  final lineDescCtrl = TextEditingController();
+  final debitCtrl = TextEditingController(text: '0');
+  final creditCtrl = TextEditingController(text: '0');
 
-  String _sourceDocType = 'Cash Receipt Voucher (CRV)';
-  final List<String> _sourceDocuments = [
-    'Cash Receipt Voucher (CRV)',
-    'Payment Voucher (PV)',
-    'Check Payment Voucher (CPV)',
-    'Bank Deposit Slip',
-    'Bank Debit / Credit Advice',
-    'Journal Voucher (JV)',
-    'Tax / VAT / WHT Adjustment Memo',
-  ];
+  final List<Map<String, dynamic>> pendingLines = [];
+  bool isPostingJournal = false;
 
-  // 7 Accounts Linked to COA (3 Debits + 4 Credits)
-  String? _drAcc1;
-  String? _drAcc2;
-  String? _drAcc3;
-  String? _crAcc1;
-  String? _crAcc2;
-  String? _crAcc3;
-  String? _crAcc4;
-
-  final TextEditingController _drAmt1Ctrl = TextEditingController(text: '0');
-  final TextEditingController _drAmt2Ctrl = TextEditingController(text: '0');
-  final TextEditingController _drAmt3Ctrl = TextEditingController(text: '0');
-  final TextEditingController _crAmt1Ctrl = TextEditingController(text: '0');
-  final TextEditingController _crAmt2Ctrl = TextEditingController(text: '0');
-  final TextEditingController _crAmt3Ctrl = TextEditingController(text: '0');
-  final TextEditingController _crAmt4Ctrl = TextEditingController(text: '0');
+  // Bank Reconciliation Controllers
+  String? selectedBankAccountId;
+  final bankNameCtrl = TextEditingController();
+  final stmtDateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
+  final stmtBalCtrl = TextEditingController(text: '0');
+  final bookBalCtrl = TextEditingController(text: '0');
+  final depInTransitCtrl = TextEditingController(text: '0');
+  final outChecksCtrl = TextEditingController(text: '0');
+  final bankErrAddCtrl = TextEditingController(text: '0');
+  final bankErrDedCtrl = TextEditingController(text: '0');
+  final interestCtrl = TextEditingController(text: '0');
+  final nsfCtrl = TextEditingController(text: '0');
+  final serviceChargeCtrl = TextEditingController(text: '0');
+  final compErrCtrl = TextEditingController(text: '0');
+  final reconNotesCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this);
     _loadData();
   }
 
+  @override
+  void dispose() {
+    _tabController.dispose();
+    jDateCtrl.dispose();
+    lineDescCtrl.dispose();
+    debitCtrl.dispose();
+    creditCtrl.dispose();
+    bankNameCtrl.dispose();
+    stmtDateCtrl.dispose();
+    stmtBalCtrl.dispose();
+    bookBalCtrl.dispose();
+    depInTransitCtrl.dispose();
+    outChecksCtrl.dispose();
+    bankErrAddCtrl.dispose();
+    bankErrDedCtrl.dispose();
+    interestCtrl.dispose();
+    nsfCtrl.dispose();
+    serviceChargeCtrl.dispose();
+    compErrCtrl.dispose();
+    reconNotesCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadData() async {
-    final db = await _dbHelper.database;
-    int compId = DatabaseHelper.currentCompanyId;
+    final db = await dbHelper.database;
+    final coa = await dbHelper.getChartOfAccounts();
+    final jRows = await db.query('journal_entries', orderBy: 'date DESC, id DESC', limit: 30);
+    final rRows = await db.query('bank_reconciliations', orderBy: 'statement_date DESC, id DESC');
 
-    final compRows = await db.query('company', where: 'id = ?', whereArgs: [compId], limit: 1);
-    _company = compRows.isNotEmpty ? compRows.first : null;
-    _coa = await db.query('chart_of_accounts', where: 'company_id = ?', whereArgs: [compId], orderBy: 'account_id ASC');
-    _entries = await db.query('journal_entries', where: 'company_id = ?', whereArgs: [compId], orderBy: 'id DESC');
-    setState(() {});
+    if (!mounted) return;
+    setState(() {
+      accounts = coa;
+      recentJournal = jRows;
+      reconHistory = rRows;
+    });
   }
 
-    Future<void> _postJournal() async {
-    if (_refCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('እባክዎ Reference / Voucher No ያስገቡ!')),
-      );
-      return;
-    }
+  double get _totalPendingDebit =>
+      pendingLines.fold(0.0, (sum, l) => sum + ((l['debit'] as num?)?.toDouble() ?? 0.0));
 
-    double d1 = double.tryParse(_drAmt1Ctrl.text) ?? 0.0;
-    double d2 = double.tryParse(_drAmt2Ctrl.text) ?? 0.0;
-    double d3 = double.tryParse(_drAmt3Ctrl.text) ?? 0.0;
-    double c1 = double.tryParse(_crAmt1Ctrl.text) ?? 0.0;
-    double c2 = double.tryParse(_crAmt2Ctrl.text) ?? 0.0;
-    double c3 = double.tryParse(_crAmt3Ctrl.text) ?? 0.0;
-    double c4 = double.tryParse(_crAmt4Ctrl.text) ?? 0.0;
+  double get _totalPendingCredit =>
+      pendingLines.fold(0.0, (sum, l) => sum + ((l['credit'] as num?)?.toDouble() ?? 0.0));
 
-    double totalDr = d1 + d2 + d3;
-    double totalCr = c1 + c2 + c3 + c4;
+  bool get _isJournalBalanced =>
+      pendingLines.length >= 2 && (_totalPendingDebit - _totalPendingCredit).abs() < 0.01 && _totalPendingDebit > 0;
 
-    if (totalDr <= 0 && totalCr <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('እባክዎ ቢያንስ አንድ Debit እና Credit መጠን ያስገቡ!')),
-      );
-      return;
-    }
-
-    if ((totalDr - totalCr).abs() > 0.01) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Out of Balance! Total Debit (${totalDr.toStringAsFixed(2)}) != Total Credit (${totalCr.toStringAsFixed(2)})'),
-          backgroundColor: Colors.red,
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('General Journal & Bank Reconciliation'),
+        bottom: TabBar(
+          controller: _tabController,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white70,
+          indicatorColor: Colors.amber,
+          tabs: const [
+            Tab(icon: Icon(Icons.edit_note), text: 'General Journal Entry'),
+            Tab(icon: Icon(Icons.account_balance), text: 'Bank Reconciliation'),
+          ],
         ),
-      );
-      return;
-    }
-
-    String dateStr = '${_entryDate.year}-${_entryDate.month.toString().padLeft(2, '0')}-${_entryDate.day.toString().padLeft(2, '0')}';
-
-    final db = await _dbHelper.database;
-    int compId = DatabaseHelper.currentCompanyId;
-
-    Future<void> insertLine(String? accStr, double dr, double cr) async {
-      if (accStr == null || accStr.isEmpty || (dr == 0 && cr == 0)) return;
-      final parts = accStr.split(' - ');
-      await db.insert('journal_entries', {
-        'company_id': compId,
-        'date': dateStr,
-        'ref_no': _refCtrl.text.trim(),
-        'source_doc': _sourceDocType,
-        'account_id': parts.first.trim(),
-        'account_name': parts.length > 1 ? parts[1].trim() : accStr,
-        'description': _descCtrl.text.trim(),
-        'debit': dr,
-        'credit': cr,
-      });
-    }
-
-    await insertLine(_drAcc1, d1, 0);
-    await insertLine(_drAcc2, d2, 0);
-    await insertLine(_drAcc3, d3, 0);
-    await insertLine(_crAcc1, 0, c1);
-    await insertLine(_crAcc2, 0, c2);
-    await insertLine(_crAcc3, 0, c3);
-    await insertLine(_crAcc4, 0, c4);
-
-    _refCtrl.clear();
-    _descCtrl.clear();
-    _drAmt1Ctrl.text = '0';
-    _drAmt2Ctrl.text = '0';
-    _drAmt3Ctrl.text = '0';
-    _crAmt1Ctrl.text = '0';
-    _crAmt2Ctrl.text = '0';
-    _crAmt3Ctrl.text = '0';
-    _crAmt4Ctrl.text = '0';
-    await _loadData();
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('General Journal (Dr/Cr) በትክክል ተመዝግቧል!'), backgroundColor: Colors.green),
-      );
-    }
-  }
-  Widget _accountRow({
-    required String label,
-    required String? selectedValue,
-    required TextEditingController amtCtrl,
-    required ValueChanged<String?> onChanged,
-  }) {
-    final coaItems = _coa.map((a) => '${a['account_id']} - ${a['account_name']}').toList();
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
+      ),
+      body: TabBarView(
+        controller: _tabController,
         children: [
-          Expanded(
-            flex: 3,
-            child: DropdownButtonFormField<String>(
-              value: coaItems.contains(selectedValue) ? selectedValue : null,
-              isExpanded: true,
-              decoration: InputDecoration(
-                labelText: label,
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
-              items: [
-                const DropdownMenuItem<String>(value: null, child: Text('-- Select COA Account --', style: TextStyle(fontSize: 11.5, color: Colors.grey))),
-                ...coaItems.map((str) => DropdownMenuItem(value: str, child: Text(str, style: const TextStyle(fontSize: 11.5)))),
-              ],
-              onChanged: onChanged,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            flex: 2,
-            child: TextField(
-              controller: amtCtrl,
-              keyboardType: TextInputType.number,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Amount',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-          ),
+          _buildGeneralJournalTab(),
+          _buildBankReconciliationTab(),
         ],
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    String dateStr = '${_entryDate.year}-${_entryDate.month.toString().padLeft(2, '0')}-${_entryDate.day.toString().padLeft(2, '0')}';
-
-    double totalDr = (double.tryParse(_drAmt1Ctrl.text) ?? 0) +
-        (double.tryParse(_drAmt2Ctrl.text) ?? 0) +
-        (double.tryParse(_drAmt3Ctrl.text) ?? 0);
-    double totalCr = (double.tryParse(_crAmt1Ctrl.text) ?? 0) +
-        (double.tryParse(_crAmt2Ctrl.text) ?? 0) +
-        (double.tryParse(_crAmt3Ctrl.text) ?? 0) +
-        (double.tryParse(_crAmt4Ctrl.text) ?? 0);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('General Journal Entry (7 Accounts)'),
-        backgroundColor: Colors.teal.shade900,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.print),
-            tooltip: 'Print General Journal',
-            onPressed: () {
-              ExportService.exportAndPrintPdf(
-                company: _company,
-                reportTitle: 'GENERAL JOURNAL REGISTER (DOUBLE-ENTRY)',
-                periodLabel: 'As of $dateStr',
-                lines: _entries
-                    .map((e) => ReportExportLine(
-                          label: '${e['date']} | Ref:${e['ref_no']} [${e['source_doc']}] ${e['account_id']} - ${e['account_name']}',
-                          amount: ((e['debit'] as num?)?.toDouble() ?? 0) > 0
-                              ? (e['debit'] as num).toDouble()
-                              : -(e['credit'] as num).toDouble(),
-                        ))
-                    .toList(),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.table_view),
-            tooltip: 'Export Excel',
-            onPressed: () {
-              ExportService.exportToExcel(
-                company: _company,
-                reportTitle: 'GENERAL JOURNAL REGISTER (DOUBLE-ENTRY)',
-                periodLabel: 'As of $dateStr',
-                lines: _entries
-                    .map((e) => ReportExportLine(
-                          label: '${e['date']} | Ref:${e['ref_no']} | ${e['source_doc']} | ${e['account_id']} - ${e['account_name']} | Dr:${e['debit']} Cr:${e['credit']}',
-                          amount: ((e['debit'] as num?)?.toDouble() ?? 0) > 0
-                              ? (e['debit'] as num).toDouble()
-                              : -(e['credit'] as num).toDouble(),
-                        ))
-                    .toList(),
-              );
-            },
-          ),
-        ],
-      ),
-
-            body: SingleChildScrollView(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          children: [
-            Card(
-              elevation: 3,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(child: Text('Entry Date: $dateStr', style: const TextStyle(fontWeight: FontWeight.bold))),
-                        TextButton.icon(
-                          onPressed: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: _entryDate,
-                              firstDate: DateTime(2020),
-                              lastDate: DateTime(2035),
-                            );
-                            if (picked != null) setState(() => _entryDate = picked);
-                          },
-                          icon: const Icon(Icons.calendar_today, size: 16),
-                          label: const Text('Pick Date'),
-                        ),
-                      ],
+  Widget _buildGeneralJournalTab() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Card(
+            elevation: 2,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'General Journal Entry',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: jDateCtrl,
+                    readOnly: true,
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: DateTime.tryParse(jDateCtrl.text) ?? DateTime.now(),
+                        firstDate: DateTime(2015),
+                        lastDate: DateTime(2050),
+                      );
+                      if (picked != null) {
+                        setState(() => jDateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
+                      }
+                    },
+                    decoration: const InputDecoration(
+                      labelText: 'Journal Date',
+                      border: OutlineInputBorder(),
+                      suffixIcon: Icon(Icons.calendar_month),
                     ),
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<String>(
-                      value: _sourceDocType,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Source Document Type (የሰነድ አይነት) *',
-                        border: OutlineInputBorder(),
-                        isDense: true,
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Add Journal Line',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: accounts.any((a) => a['account_id'].toString() == selectedAccountId) ? selectedAccountId : null,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Select Account ID & Name',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: accounts.map((a) {
+                      final id = a['account_id'].toString();
+                      final name = a['account_name'].toString();
+                      return DropdownMenuItem<String>(
+                        value: id,
+                        child: Text('$id - $name', overflow: TextOverflow.ellipsis),
+                      );
+                    }).toList(),
+                    onChanged: (val) => setState(() => selectedAccountId = val),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: lineDescCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Description',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: debitCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(labelText: 'Debit (ETB)', border: OutlineInputBorder()),
+                        ),
                       ),
-                      items: _sourceDocuments.map((s) => DropdownMenuItem(value: s, child: Text(s, style: const TextStyle(fontSize: 13)))).toList(),
-                      onChanged: (v) {
-                        if (v != null) setState(() => _sourceDocType = v);
-                      },
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: creditCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(labelText: 'Credit (ETB)', border: OutlineInputBorder()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton.icon(
+                        onPressed: _addJournalLine,
+                        icon: const Icon(Icons.add),
+                        label: const Text('Add Line'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (pendingLines.isNotEmpty) ...[
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        headingRowColor: WidgetStateProperty.all(const Color(0xFFE9EEF5)),
+                        columns: const [
+                          DataColumn(label: Text('Account ID')),
+                          DataColumn(label: Text('Account Name')),
+                          DataColumn(label: Text('Description')),
+                          DataColumn(label: Text('Debit'), numeric: true),
+                          DataColumn(label: Text('Credit'), numeric: true),
+                          DataColumn(label: Text('Remove')),
+                        ],
+                        rows: List.generate(pendingLines.length, (i) {
+                          final line = pendingLines[i];
+                          return DataRow(cells: [
+                            DataCell(Text(line['account_id'].toString(), style: const TextStyle(fontWeight: FontWeight.bold))),
+                            DataCell(Text(line['account_name'].toString())),
+                            DataCell(Text(line['description'].toString())),
+                            DataCell(Text(fmt.format(line['debit']))),
+                                                        DataCell(Text(fmt.format(line['credit']))),
+                            DataCell(
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                onPressed: () => setState(() => pendingLines.removeAt(i)),
+                              ),
+                            ),
+                          ]);
+                        }),
+                      ),
                     ),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _refCtrl,
-                            decoration: const InputDecoration(labelText: 'Voucher / Reference No *', border: OutlineInputBorder(), isDense: true),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          flex: 2,
-                          child: TextField(
-                            controller: _descCtrl,
-                            decoration: const InputDecoration(labelText: 'Memo / Narration', border: OutlineInputBorder(), isDense: true),
-                          ),
-                        ),
-                      ],
-                    ),
-
-                                        const Divider(height: 22),
-                    const Text(
-                      '7 ACCOUNTS LINKED TO COA (3 DEBITS + 4 CREDITS)',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF004D40)),
-                    ),
-                    const SizedBox(height: 8),
-                    _accountRow(label: '1. Debit Account (Dr)', selectedValue: _drAcc1, amtCtrl: _drAmt1Ctrl, onChanged: (v) => setState(() => _drAcc1 = v)),
-                    _accountRow(label: '2. Debit Account (Dr)', selectedValue: _drAcc2, amtCtrl: _drAmt2Ctrl, onChanged: (v) => setState(() => _drAcc2 = v)),
-                    _accountRow(label: '3. Debit Account (Dr)', selectedValue: _drAcc3, amtCtrl: _drAmt3Ctrl, onChanged: (v) => setState(() => _drAcc3 = v)),
-                    const Divider(),
-                    _accountRow(label: '4. Credit Account (Cr)', selectedValue: _crAcc1, amtCtrl: _crAmt1Ctrl, onChanged: (v) => setState(() => _crAcc1 = v)),
-                    _accountRow(label: '5. Credit Account (Cr)', selectedValue: _crAcc2, amtCtrl: _crAmt2Ctrl, onChanged: (v) => setState(() => _crAcc2 = v)),
-                    _accountRow(label: '6. Credit Account (Cr)', selectedValue: _crAcc3, amtCtrl: _crAmt3Ctrl, onChanged: (v) => setState(() => _crAcc3 = v)),
-                    _accountRow(label: '7. Credit Account (Cr)', selectedValue: _crAcc4, amtCtrl: _crAmt4Ctrl, onChanged: (v) => setState(() => _crAcc4 = v)),
                     Container(
                       padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: (totalDr - totalCr).abs() < 0.01 ? Colors.green.shade50 : Colors.red.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: (totalDr - totalCr).abs() < 0.01 ? Colors.green : Colors.red,
-                        ),
-                      ),
+                      color: _isJournalBalanced ? const Color(0xFFE6F4EA) : const Color(0xFFFCE8E6),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('Total Debit: ${totalDr.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                          Text('Total Credit: ${totalCr.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          Text('Total Debit: ${fmt.format(_totalPendingDebit)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          Text('Total Credit: ${fmt.format(_totalPendingCredit)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          Text(
+                            _isJournalBalanced ? 'BALANCED' : 'OUT OF BALANCE',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: _isJournalBalanced ? Colors.green.shade800 : Colors.red.shade800,
+                            ),
+                          ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
-                      width: double.infinity,
+                      height: 46,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.teal.shade900,
+                          backgroundColor: const Color(0xFF17365D),
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
-                        onPressed: _postJournal,
+                        onPressed: (!_isJournalBalanced || isPostingJournal) ? null : _postGeneralJournal,
                         icon: const Icon(Icons.check_circle),
-                        label: const Text('Post Balanced General Journal Entry'),
+                        label: Text(isPostingJournal ? 'Posting...' : 'POST GENERAL JOURNAL'),
                       ),
                     ),
                   ],
-                ),
+                ],
               ),
             ),
-                  const SizedBox(height: 14),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Posted General Journal Lines (All Modules)',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: Colors.teal),
-                    ),
-                    const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        headingRowColor: MaterialStateProperty.all(Colors.teal.shade50),
-                        columnSpacing: 16,
-                        columns: const [
-                          DataColumn(label: Text('Date')),
-                          DataColumn(label: Text('Ref No')),
-                          DataColumn(label: Text('Source Doc')),
-                          DataColumn(label: Text('Account')),
-                          DataColumn(label: Text('Debit'), numeric: true),
-                          DataColumn(label: Text('Credit'), numeric: true),
-                        ],
-                        rows: _entries.map((e) {
-                          double dr = (e['debit'] as num?)?.toDouble() ?? 0.0;
-                          double cr = (e['credit'] as num?)?.toDouble() ?? 0.0;
-                          return DataRow(cells: [
-                            DataCell(Text('${e['date'] ?? ''}')),
-                            DataCell(Text('${e['ref_no'] ?? ''}')),
-                            DataCell(Text('${e['source_doc'] ?? ''}')),
-                            DataCell(Text('${e['account_id'] ?? ''} - ${e['account_name'] ?? ''}')),
-                            DataCell(Text(dr > 0 ? dr.toStringAsFixed(2) : '-')),
-                            DataCell(Text(cr > 0 ? cr.toStringAsFixed(2) : '-')),
-                          ]);
-                        }).toList(),
-                      ),
-                    ),
-                  ],
+          ),
+          const SizedBox(height: 16),
+          const Text('Recent General Journal Entries', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          const SizedBox(height: 8),
+          ...recentJournal.map((j) {
+            final dr = (j['debit'] as num?)?.toDouble() ?? 0.0;
+            final cr = (j['credit'] as num?)?.toDouble() ?? 0.0;
+            return Card(
+              child: ListTile(
+                title: Text('${j['account_id']} - ${j['account_name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text('${j['date']} | ${j['description'] ?? ''}'),
+                trailing: Text(
+                  dr > 0 ? 'Dr ${fmt.format(dr)}' : 'Cr ${fmt.format(cr)}',
+                  style: TextStyle(fontWeight: FontWeight.bold, color: dr > 0 ? Colors.indigo : Colors.teal),
                 ),
               ),
-            ),
-
-          ],
-        ),
+            );
+          }),
+        ],
       ),
     );
   }
+
+  void _addJournalLine() {
+    if ((selectedAccountId ?? '').isEmpty) return;
+    final dr = double.tryParse(debitCtrl.text) ?? 0.0;
+    final cr = double.tryParse(creditCtrl.text) ?? 0.0;
+    if ((dr <= 0 && cr <= 0) || (dr > 0 && cr > 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter either a Debit amount OR a Credit amount.')),
+      );
+      return;
+    }
+    final acc = accounts.firstWhere((a) => a['account_id'].toString() == selectedAccountId);
+    setState(() {
+      pendingLines.add({
+        'account_id': acc['account_id'].toString(),
+        'account_name': acc['account_name'].toString(),
+        'description': lineDescCtrl.text.trim(),
+        'debit': dr,
+        'credit': cr,
+      });
+      lineDescCtrl.clear();
+      debitCtrl.text = '0';
+      creditCtrl.text = '0';
+    });
+  }
+
+  Future<void> _postGeneralJournal() async {
+    if (!_isJournalBalanced) return;
+    setState(() => isPostingJournal = true);
+    try {
+      for (final line in pendingLines) {
+        await dbHelper.postJournalLine(
+          date: jDateCtrl.text.trim(),
+          accountId: line['account_id'].toString(),
+          accountName: line['account_name'].toString(),
+          description: line['description'].toString(),
+          debit: (line['debit'] as num).toDouble(),
+          credit: (line['credit'] as num).toDouble(),
+          sourceType: 'General',
+        );
+      }
+      setState(() => pendingLines.clear());
+      await _loadData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('General Journal Posted Successfully!')),
+      );
+    } finally {
+      if (mounted) setState(() => isPostingJournal = false);
+    }
+  }
+    // ===========================================================================
+  // TAB 2: BANK RECONCILIATION & DIRECT ADJUSTING JOURNAL ENTRY
+  // ===========================================================================
+  double get _adjustedBankBalance {
+    final stmt = double.tryParse(stmtBalCtrl.text) ?? 0.0;
+    final dep = double.tryParse(depInTransitCtrl.text) ?? 0.0;
+    final out = double.tryParse(outChecksCtrl.text) ?? 0.0;
+    final bErrAdd = double.tryParse(bankErrAddCtrl.text) ?? 0.0;
+    final bErrDed = double.tryParse(bankErrDedCtrl.text) ?? 0.0;
+    return stmt + dep - out + bErrAdd - bErrDed;
+  }
+
+  double get _adjustedBookBalance {
+    final book = double.tryParse(bookBalCtrl.text) ?? 0.0;
+    final interest = double.tryParse(interestCtrl.text) ?? 0.0;
+    final nsf = double.tryParse(nsfCtrl.text) ?? 0.0;
+    final fee = double.tryParse(serviceChargeCtrl.text) ?? 0.0;
+    final cErr = double.tryParse(compErrCtrl.text) ?? 0.0;
+    return book + interest - nsf - fee + cErr;
+  }
+
+  Widget _buildBankReconciliationTab() {
+    final diff = _adjustedBankBalance - _adjustedBookBalance;
+    final isReconciled = diff.abs() < 0.01;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Card(
+            elevation: 2,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Bank Reconciliation Statement',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: DropdownButtonFormField<String>(
+                          value: accounts.any((a) => a['account_id'].toString() == selectedBankAccountId)
+                              ? selectedBankAccountId
+                              : null,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Select Bank Account ID',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: accounts.map((a) {
+                            final id = a['account_id'].toString();
+                            return DropdownMenuItem<String>(
+                              value: id,
+                              child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis),
+                            );
+                          }).toList(),
+                          onChanged: (v) {
+                            final acc = accounts.firstWhere((a) => a['account_id'].toString() == v);
+                            setState(() {
+                              selectedBankAccountId = v;
+                              bankNameCtrl.text = acc['account_name'].toString();
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: stmtDateCtrl,
+                          readOnly: true,
+                          onTap: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: DateTime.tryParse(stmtDateCtrl.text) ?? DateTime.now(),
+                              firstDate: DateTime(2015),
+                              lastDate: DateTime(2050),
+                            );
+                            if (picked != null) {
+                              setState(() => stmtDateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
+                            }
+                          },
+                          decoration: const InputDecoration(
+                            labelText: 'Statement Date',
+                            border: OutlineInputBorder(),
+                            suffixIcon: Icon(Icons.calendar_month),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text('PART A: BANK STATEMENT SECTION', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+                  const SizedBox(height: 8),
+                  _numField(stmtBalCtrl, 'Ending Bank Statement Balance'),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: _numField(depInTransitCtrl, 'Add: Deposits in Transit')),
+                      const SizedBox(width: 8),
+                      Expanded(child: _numField(outChecksCtrl, 'Deduct: Outstanding Checks')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: _numField(bankErrAddCtrl, 'Add: Bank Error (+)')),
+                      const SizedBox(width: 8),
+                      Expanded(child: _numField(bankErrDedCtrl, 'Deduct: Bank Error (-)')),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text('PART B: COMPANY BOOK SECTION', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+                  const SizedBox(height: 8),
+                  _numField(bookBalCtrl, 'Ending Company Book Balance'),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: _numField(interestCtrl, 'Add: Interest / Bank Collection')),
+                      const SizedBox(width: 8),
+                      Expanded(child: _numField(nsfCtrl, 'Deduct: NSF (Bounced) Checks')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: _numField(serviceChargeCtrl, 'Deduct: Bank Service Charge')),
+                      const SizedBox(width: 8),
+                      Expanded(child: _numField(compErrCtrl, 'Add/(Deduct): Company Error')),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isReconciled ? const Color(0xFFE6F4EA) : const Color(0xFFFCE8E6),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      children: [
+                        _summaryRow('Adjusted Bank Balance:', _adjustedBankBalance),
+                        _summaryRow('Adjusted Book Balance:', _adjustedBookBalance),
+                        const Divider(),
+                        _summaryRow(
+                          isReconciled ? 'Difference (RECONCILED):' : 'Unreconciled Difference:',
+                          diff,
+                          bold: true,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF17365D),
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: _saveReconciliation,
+                          icon: const Icon(Icons.save),
+                          label: const Text('Save Bank Reconciliation'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              jDateCtrl.text = stmtDateCtrl.text;
+                              selectedAccountId = selectedBankAccountId;
+                              lineDescCtrl.text = 'Bank Reconciliation Adjustment (${bankNameCtrl.text})';
+                            });
+                            _tabController.animateTo(0);
+                          },
+                          icon: const Icon(Icons.post_add),
+                          label: const Text('Record Adjusting Journal'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _numField(TextEditingController ctrl, String label) {
+    return TextField(
+      controller: ctrl,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      ),
+    );
+  }
+
+  Widget _summaryRow(String label, double val, {bool bold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
+                    Text('${fmt.format(val)} ETB', style: TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveReconciliation() async {
+    if ((selectedBankAccountId ?? '').isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select a Bank Account ID first.')),
+      );
+      return;
+    }
+    final db = await dbHelper.database;
+    await db.insert('bank_reconciliations', {
+      'bank_account_id': selectedBankAccountId,
+      'bank_name': bankNameCtrl.text.trim(),
+      'statement_date': stmtDateCtrl.text.trim(),
+      'statement_balance': double.tryParse(stmtBalCtrl.text) ?? 0.0,
+      'book_balance': double.tryParse(bookBalCtrl.text) ?? 0.0,
+      'deposits_in_transit': double.tryParse(depInTransitCtrl.text) ?? 0.0,
+      'outstanding_checks': double.tryParse(outChecksCtrl.text) ?? 0.0,
+      'bank_error_add': double.tryParse(bankErrAddCtrl.text) ?? 0.0,
+      'bank_error_deduct': double.tryParse(bankErrDedCtrl.text) ?? 0.0,
+      'interest_earned': double.tryParse(interestCtrl.text) ?? 0.0,
+      'nsf_amount': double.tryParse(nsfCtrl.text) ?? 0.0,
+      'service_charge': double.tryParse(serviceChargeCtrl.text) ?? 0.0,
+      'company_error_adjust': double.tryParse(compErrCtrl.text) ?? 0.0,
+      'adjusted_bank_balance': _adjustedBankBalance,
+      'adjusted_book_balance': _adjustedBookBalance,
+      'difference': _adjustedBankBalance - _adjustedBookBalance,
+      'notes': reconNotesCtrl.text.trim(),
+    });
+    await _loadData();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Bank Reconciliation Saved!')),
+    );
+  }
 }
-
-
-            
-  
