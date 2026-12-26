@@ -940,7 +940,7 @@ class _MaintainScreenState extends State<MaintainScreen> {
                 dense: true,
                 title: Text('${e['emp_id']} - ${e['full_name']} (${e['position']})', style: const TextStyle(fontWeight: FontWeight.bold)),
                 subtitle: Text('TIN: ${e['tin_no']} | Basic Salary: ${e['basic_salary']} ETB'),
-                                trailing: IconButton(
+                  trailing: IconButton(
                   icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
                   onPressed: () async {
                     final db = await _dbHelper.database;
@@ -954,3 +954,4 @@ class _MaintainScreenState extends State<MaintainScreen> {
     );
   }
 }
+  
