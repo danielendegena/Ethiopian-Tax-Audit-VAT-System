@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 
@@ -19,11 +21,80 @@ class DatabaseHelper {
   Future<Database> _initDatabase() async {
     String dbPath = await getDatabasesPath();
     String path = join(dbPath, 'ethio_tax_ifrs_multi_v1.db');
-    return await openDatabase(
+
+    // 1. ዋናው ዳታቤዝ በቫይረስ ቢጠፋ ወይም ቢበላሽ ከBackup መመለስ
+    await _restoreFromBackupIfCorrupted(path);
+
+    final db = await openDatabase(
       path,
       version: 1,
       onCreate: _onCreate,
+      onConfigure: (db) async {
+        // ዳታቤዙ በድንገት እንዳይበላሽ WAL Mode ማብራት
+        await db.rawQuery('PRAGMA journal_mode = WAL;');
+      },
     );
+
+    // 2. አፑ ሲከፈት የዕለቱን Auto-Backup መውሰድ
+    await createAutoBackup(path);
+
+    return db;
+  }
+
+  // በየቀኑ ራስ-ሰር Backup የሚወስድ ተግባር
+  static Future<String> createAutoBackup(String sourceDbPath) async {
+    try {
+      final File sourceFile = File(sourceDbPath);
+      if (!await sourceFile.exists()) return '';
+
+      final Directory docDir = await getApplicationDocumentsDirectory();
+      final Directory backupDir = Directory(join(docDir.path, 'EthioTax_Backups'));
+      if (!await backupDir.exists()) {
+        await backupDir.create(recursive: true);
+      }
+
+      String today = DateTime.now().toIso8601String().split('T').first;
+      String backupPath = join(backupDir.path, 'backup_$today.db');
+
+      await sourceFile.copy(backupPath);
+
+      // ከ 7 ቀን በላይ የቆዩ አሮጌ Backup ፋይሎችን ማጽዳት
+      final List<FileSystemEntity> files = backupDir.listSync()
+        ..sort((a, b) => b.path.compareTo(a.path));
+      if (files.length > 7) {
+        for (int i = 7; i < files.length; i++) {
+          await files[i].delete();
+        }
+      }
+
+      return backupPath;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  // ዋናው ዳታቤዝ ከተበላሸ ከBackup የሚመልስ ተግባር
+  static Future<void> _restoreFromBackupIfCorrupted(String targetDbPath) async {
+    try {
+      final File targetFile = File(targetDbPath);
+      bool needsRestore = !await targetFile.exists() || (await targetFile.length()) == 0;
+
+      if (needsRestore) {
+        final Directory docDir = await getApplicationDocumentsDirectory();
+        final Directory backupDir = Directory(join(docDir.path, 'EthioTax_Backups'));
+        if (await backupDir.exists()) {
+          final List<FileSystemEntity> backups = backupDir
+              .listSync()
+              .where((f) => f.path.endsWith('.db'))
+              .toList()
+            ..sort((a, b) => b.path.compareTo(a.path));
+
+          if (backups.isNotEmpty) {
+            await File(backups.first.path).copy(targetDbPath);
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _onCreate(Database db, int version) async {
