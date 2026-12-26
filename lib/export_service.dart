@@ -10,18 +10,17 @@ class ReportExportLine {
   final String label;
   final double amount;
   final bool isBold;
-  final bool isSectionHeader;
 
   ReportExportLine({
     required this.label,
     required this.amount,
     this.isBold = false,
-    this.isSectionHeader = false,
   });
 }
 
 class ExportService {
-    static Future<void> exportAndPrintPdf({
+  /// Generates an A4 PDF report with Company Header (Name, TIN, VAT, Address) and opens Print/PDF preview.
+  static Future<void> exportAndPrintPdf({
     required Map<String, dynamic>? company,
     required String reportTitle,
     required String periodLabel,
@@ -29,13 +28,12 @@ class ExportService {
   }) async {
     final pdf = pw.Document();
 
-    String compName = (company?['name'] as String?) ?? 'COMPANY NAME';
-    String tinNo = (company?['tin_no'] as String?) ?? 'N/A';
-    String vatNo = (company?['vat_reg_no'] as String?) ?? 'N/A';
-    String category = (company?['category'] as String?) ?? 'Category A';
-    String address = (company?['address'] as String?) ?? '';
-    String phone = (company?['phone_no'] as String?) ?? '';
-    String printDate = DateTime.now().toIso8601String().substring(0, 10);
+    String compName = company?['name'] ?? 'Company Name Not Configured';
+    String tin = company?['tin_no'] ?? '-';
+    String vatReg = company?['vat_reg_no'] ?? '-';
+    String category = company?['category'] ?? 'Category A';
+    String address = company?['address'] ?? '';
+    String phone = company?['phone_no'] ?? '';
 
     pdf.addPage(
       pw.MultiPage(
@@ -44,44 +42,33 @@ class ExportService {
         build: (pw.Context context) {
           return [
             pw.Container(
-              padding: const pw.EdgeInsets.all(10),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColors.teal800, width: 1.5),
+              padding: const pw.EdgeInsets.only(bottom: 10),
+              decoration: const pw.BoxDecoration(
+                border: pw.Border(bottom: pw.BorderSide(width: 1.5, color: PdfColors.teal900)),
               ),
               child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   pw.Text(
-                    'MINISTRY OF REVENUE (MoR) / IFRS OFFICIAL REPORT',
-                    style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.grey700),
-                  ),
-                  pw.SizedBox(height: 4),
-                  pw.Text(
                     compName.toUpperCase(),
-                    style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold, color: PdfColors.teal900),
+                    style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: PdfColors.teal900),
                   ),
-                  pw.Text(
-                    'TIN: $tinNo  |  VAT Reg No: $vatNo  |  $category',
-                    style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
-                  ),
+                  pw.SizedBox(height: 3),
+                  pw.Text('TIN No: $tin   |   VAT Reg No: $vatReg   |   Taxpayer: $category', style: const pw.TextStyle(fontSize: 10)),
                   if (address.isNotEmpty || phone.isNotEmpty)
-                    pw.Text('Address: $address  |  Tel: $phone', style: const pw.TextStyle(fontSize: 9)),
-                  pw.Divider(thickness: 1),
-                  pw.Text(
-                    reportTitle,
-                    style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo900),
-                  ),
-                  pw.Text(periodLabel, style: const pw.TextStyle(fontSize: 10)),
-                  pw.Text('Generated Date: $printDate', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
+                    pw.Text('Address: $address   |   Tel: $phone', style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey700)),
+                  pw.SizedBox(height: 8),
+                  pw.Text(reportTitle, style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
+                  pw.Text(periodLabel, style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
                 ],
               ),
             ),
-            pw.SizedBox(height: 14),
+            pw.SizedBox(height: 12),
             pw.Table(
-              border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.6),
+              border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
               columnWidths: {
                 0: const pw.FlexColumnWidth(3),
-                1: const pw.FlexColumnWidth(1.3),
+                1: const pw.FlexColumnWidth(1.2),
               },
               children: [
                 pw.TableRow(
@@ -89,27 +76,18 @@ class ExportService {
                   children: [
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(6),
-                      child: pw.Text('Account / Tax Line Description', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+                      child: pw.Text('Account / Tax Description', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
                     ),
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(6),
-                      child: pw.Text('Amount (ETB)', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+                      child: pw.Align(
+                        alignment: pw.Alignment.centerRight,
+                        child: pw.Text('Amount (ETB)', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+                      ),
                     ),
                   ],
                 ),
                 ...lines.map((line) {
-                  if (line.isSectionHeader) {
-                    return pw.TableRow(
-                      decoration: const pw.BoxDecoration(color: PdfColors.grey200),
-                      children: [
-                        pw.Padding(
-                          padding: const pw.EdgeInsets.all(6),
-                          child: pw.Text(line.label, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10, color: PdfColors.indigo900)),
-                        ),
-                        pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('')),
-                      ],
-                    );
-                  }
                   return pw.TableRow(
                     decoration: line.isBold ? const pw.BoxDecoration(color: PdfColors.grey100) : null,
                     children: [
@@ -125,12 +103,14 @@ class ExportService {
                       ),
                       pw.Padding(
                         padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                        child: pw.Text(
-                          line.amount.toStringAsFixed(2),
-                          textAlign: pw.TextAlign.right,
-                          style: pw.TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: line.isBold ? pw.FontWeight.bold : pw.FontWeight.normal,
+                        child: pw.Align(
+                          alignment: pw.Alignment.centerRight,
+                          child: pw.Text(
+                            line.amount.toStringAsFixed(2),
+                            style: pw.TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: line.isBold ? pw.FontWeight.bold : pw.FontWeight.normal,
+                            ),
                           ),
                         ),
                       ),
@@ -139,13 +119,10 @@ class ExportService {
                 }),
               ],
             ),
-            pw.SizedBox(height: 24),
-            pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Text('Prepared By: ______________________', style: const pw.TextStyle(fontSize: 9.5)),
-                pw.Text('Approved By & Stamp: ______________________', style: const pw.TextStyle(fontSize: 9.5)),
-              ],
+            pw.SizedBox(height: 18),
+            pw.Text(
+              'Generated by EthioTax & IFRS Accounting System  |  Printed on: ${DateTime.now().toString().split('.').first}',
+              style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey600),
             ),
           ];
         },
@@ -154,55 +131,47 @@ class ExportService {
 
     await Printing.layoutPdf(
       onLayout: (PdfPageFormat format) async => pdf.save(),
-      name: '${reportTitle.replaceAll(' ', '_')}_$printDate.pdf',
+      name: '${reportTitle.replaceAll(' ', '_')}.pdf',
     );
-    }
-    static Future<void> exportToExcel({
+  }
+    /// Generates an Excel (.xlsx) file and opens the share/save dialog.
+  static Future<void> exportToExcel({
     required Map<String, dynamic>? company,
     required String reportTitle,
     required String periodLabel,
     required List<ReportExportLine> lines,
   }) async {
     var excel = Excel.createExcel();
-    Sheet sheet = excel['Report'];
+    Sheet sheetObject = excel['Report'];
     excel.delete('Sheet1');
 
-    String compName = (company?['name'] as String?) ?? 'COMPANY NAME';
-    String tinNo = (company?['tin_no'] as String?) ?? 'N/A';
-    String vatNo = (company?['vat_reg_no'] as String?) ?? 'N/A';
-    String category = (company?['category'] as String?) ?? 'Category A';
-    String printDate = DateTime.now().toIso8601String().substring(0, 10);
+    String compName = company?['name'] ?? 'Company Name';
+    String tin = company?['tin_no'] ?? '-';
+    String vatReg = company?['vat_reg_no'] ?? '-';
 
-    sheet.appendRow([TextCellValue(compName.toUpperCase())]);
-    sheet.appendRow([TextCellValue('TIN: $tinNo | VAT Reg: $vatNo | $category')]);
-    sheet.appendRow([TextCellValue(reportTitle)]);
-    sheet.appendRow([TextCellValue(periodLabel)]);
-    sheet.appendRow([TextCellValue('Report Date: $printDate')]);
-    sheet.appendRow([TextCellValue('')]);
-    sheet.appendRow([TextCellValue('Description'), TextCellValue('Amount (ETB)')]);
+    sheetObject.appendRow([TextCellValue(compName)]);
+    sheetObject.appendRow([TextCellValue('TIN: $tin | VAT Reg: $vatReg')]);
+    sheetObject.appendRow([TextCellValue(reportTitle)]);
+    sheetObject.appendRow([TextCellValue(periodLabel)]);
+    sheetObject.appendRow([TextCellValue('')]);
+    sheetObject.appendRow([TextCellValue('Description'), TextCellValue('Amount (ETB)')]);
 
     for (var line in lines) {
-      if (line.isSectionHeader) {
-        sheet.appendRow([TextCellValue(line.label), TextCellValue('')]);
-      } else {
-        sheet.appendRow([
-          TextCellValue(line.label),
-          DoubleCellValue(double.parse(line.amount.toStringAsFixed(2))),
-        ]);
-      }
+      sheetObject.appendRow([
+        TextCellValue(line.label),
+        DoubleCellValue(double.parse(line.amount.toStringAsFixed(2))),
+      ]);
     }
+        final dir = await getApplicationDocumentsDirectory();
+    final safeTitle = reportTitle.replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '_');
+    final filePath = '${dir.path}/$safeTitle.xlsx';
+    final fileBytes = excel.save();
 
-    final dir = await getApplicationDocumentsDirectory();
-    String safeTitle = reportTitle.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
-    String filePath = '${dir.path}/${safeTitle}_$printDate.xlsx';
-    File file = File(filePath);
-    List<int>? fileBytes = excel.save();
     if (fileBytes != null) {
-      await file.writeAsBytes(fileBytes, flush: true);
-      await Share.shareXFiles(
-        [XFile(filePath)],
-        text: '$compName - $reportTitle ($periodLabel)',
-      );
+      File(filePath)
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(fileBytes);
+      await Share.shareXFiles([XFile(filePath)], text: '$compName - $reportTitle');
     }
   }
 }
