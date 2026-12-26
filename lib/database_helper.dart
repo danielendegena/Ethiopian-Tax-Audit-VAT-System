@@ -1,5 +1,8 @@
-import 'package:sqflite/sqflite.dart';
+import 'dart:io';
 import 'package:path/path.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper _instance = DatabaseHelper._internal();
@@ -15,16 +18,24 @@ class DatabaseHelper {
   }
 
   Future<Database> _initDatabase() async {
-    String path = join(await getDatabasesPath(), 'ethio_peachtree_ifrs_v2.db');
+    String dbPath;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      final dir = await getApplicationDocumentsDirectory();
+      dbPath = join(dir.path, 'ethio_tax_ifrs_v3.db');
+    } else {
+      final path = await getDatabasesPath();
+      dbPath = join(path, 'ethio_tax_ifrs_v3.db');
+    }
+
     return await openDatabase(
-      path,
-      version: 1,
+      dbPath,
+      version: 3,
       onCreate: _onCreate,
     );
   }
-
-  Future<void> _onCreate(Database db, int version) async {
-    // 1. Activation & App Security
+    Future<void> _onCreate(Database db, int version) async {
     await db.execute('''
       CREATE TABLE app_activation (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -34,7 +45,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // 2. Complete Company Profile (Peachtree Standard)
     await db.execute('''
       CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,129 +62,186 @@ class DatabaseHelper {
       )
     ''');
 
-    // 3. Peachtree Chart of Accounts (Ordered by IFRS Liquidity)
+    // 1.1 Chart of Accounts (Empty by default - created by Accountant)
     await db.execute('''
       CREATE TABLE chart_of_accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         account_id TEXT UNIQUE,
         account_name TEXT,
         account_type TEXT,
-        liquidity_rank INTEGER,
-        beginning_balance REAL DEFAULT 0
+        beginning_balance REAL DEFAULT 0,
+        liquidity_rank INTEGER DEFAULT 50
       )
     ''');
 
-    // 4. Maintain Customers (Peachtree Format)
+    // 1.2 Customers
     await db.execute('''
       CREATE TABLE customers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        customer_id TEXT,
+        customer_id TEXT UNIQUE,
         name TEXT,
         tin_no TEXT,
-        vat_no TEXT,
-        address TEXT,
+        vat_reg_no TEXT,
         phone TEXT,
-        credit_limit REAL DEFAULT 0,
+        email TEXT,
+        address TEXT,
+        wht_rate REAL DEFAULT 0.0,
         beginning_balance REAL DEFAULT 0
       )
     ''');
 
-    // 5. Maintain Vendors (Peachtree Format with TIN/License for 3% vs 30% WHT)
+    // 1.3 Vendors
     await db.execute('''
       CREATE TABLE vendors (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        vendor_id TEXT,
+        vendor_id TEXT UNIQUE,
         name TEXT,
         tin_no TEXT,
-        has_valid_license INTEGER DEFAULT 1,
-        address TEXT,
+        vat_reg_no TEXT,
         phone TEXT,
-        beginning_balance REAL DEFAULT 0
+        email TEXT,
+        address TEXT,
+        wht_rate REAL DEFAULT 0.03,
+        beginning_payable REAL DEFAULT 0
       )
     ''');
 
-    // 6. Maintain Inventory Items (Peachtree Format)
+    // 1.4 Inventory Items
     await db.execute('''
       CREATE TABLE inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        item_id TEXT,
-        description TEXT,
-        item_class TEXT,
+        item_id TEXT UNIQUE,
+        item_name TEXT,
+        costing_method TEXT DEFAULT 'FIFO',
+        measurement TEXT DEFAULT 'PCs',
         unit_cost REAL DEFAULT 0,
         selling_price REAL DEFAULT 0,
-        qty_on_hand REAL DEFAULT 0,
-        vat_status TEXT DEFAULT 'Standard 15%'
+        beginning_units REAL DEFAULT 0,
+        beginning_cost_balance REAL DEFAULT 0,
+        qty_on_hand REAL DEFAULT 0
       )
     ''');
-
-    // 7. Maintain Fixed Assets (Tax Depreciation Pools)
+          // 1.5 Fixed Assets & Intangible Assets
     await db.execute('''
       CREATE TABLE fixed_assets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         asset_id TEXT,
         asset_name TEXT,
+        coa_account_id TEXT,
         pool_category TEXT,
+        depreciation_rate REAL,
+        acquisition_date TEXT,
         cost REAL DEFAULT 0,
-        depreciation_rate REAL DEFAULT 0.20,
-        purchase_date TEXT
+        accumulated_dep REAL DEFAULT 0
       )
     ''');
 
-    // 8. Maintain Employees (Peachtree Payroll Setup)
+    // 1.6 Employees with Ethiopian Taxable & Non-Taxable Allowances
     await db.execute('''
       CREATE TABLE employees (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        emp_id TEXT,
+        emp_id TEXT UNIQUE,
         full_name TEXT,
         position TEXT,
+        phone TEXT,
+        email TEXT,
+        hiring_date TEXT,
+        emergency_name TEXT,
+        emergency_address TEXT,
+        emergency_phone TEXT,
         basic_salary REAL DEFAULT 0,
-        taxable_allowance REAL DEFAULT 0,
-        non_taxable_allowance REAL DEFAULT 0
+        transport_taxable REAL DEFAULT 0,
+        transport_nontaxable REAL DEFAULT 0,
+        housing_taxable REAL DEFAULT 0,
+        housing_nontaxable REAL DEFAULT 0,
+        position_taxable REAL DEFAULT 0,
+        position_nontaxable REAL DEFAULT 0,
+        hardship_taxable REAL DEFAULT 0,
+        hardship_nontaxable REAL DEFAULT 0,
+        overtime_taxable REAL DEFAULT 0,
+        other_taxable REAL DEFAULT 0,
+        other_nontaxable REAL DEFAULT 0
       )
     ''');
 
-    // 9. Sales Transactions
+    // 2. Sales & Invoicing + QR Source Document Data
     await db.execute('''
       CREATE TABLE sales (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         date TEXT,
+        customer_id TEXT,
         customer_name TEXT,
         customer_tin TEXT,
         invoice_no TEXT,
+        fs_no TEXT,
+        item_name TEXT,
         amount REAL,
         vat_type TEXT,
         vat_amount REAL,
+        wht_rate REAL,
         wht_amount REAL,
         total_amount REAL,
-        payment_method TEXT
+        dr_acc_1 TEXT,
+        dr_amt_1 REAL DEFAULT 0,
+        dr_acc_2 TEXT,
+        dr_amt_2 REAL DEFAULT 0,
+        dr_acc_3 TEXT,
+        dr_amt_3 REAL DEFAULT 0,
+        cr_acc_1 TEXT,
+        cr_amt_1 REAL DEFAULT 0,
+        cr_acc_2 TEXT,
+        cr_amt_2 REAL DEFAULT 0,
+        cr_acc_3 TEXT,
+        cr_amt_3 REAL DEFAULT 0,
+        cr_acc_4 TEXT,
+        cr_amt_4 REAL DEFAULT 0,
+        qr_payload TEXT,
+        saved_until TEXT
       )
     ''');
 
-    // 10. Purchases & Expenses Transactions
+    // 3. Purchases & Receiving Inventory + QR Source Document Data
     await db.execute('''
       CREATE TABLE purchases (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         date TEXT,
+        vendor_id TEXT,
         vendor_name TEXT,
         vendor_tin TEXT,
-        invoice_no TEXT,
-        category TEXT,
+        bill_no TEXT,
+        fs_no TEXT,
+        item_name TEXT,
         amount REAL,
         vat_type TEXT,
         vat_amount REAL,
-        wht_rate REAL DEFAULT 0,
+        wht_rate REAL,
         wht_amount REAL,
         total_amount REAL,
-        payment_method TEXT
+        dr_acc_1 TEXT,
+        dr_amt_1 REAL DEFAULT 0,
+        dr_acc_2 TEXT,
+        dr_amt_2 REAL DEFAULT 0,
+        dr_acc_3 TEXT,
+        dr_amt_3 REAL DEFAULT 0,
+        cr_acc_1 TEXT,
+        cr_amt_1 REAL DEFAULT 0,
+        cr_acc_2 TEXT,
+        cr_amt_2 REAL DEFAULT 0,
+        qr_payload TEXT,
+        saved_until TEXT
       )
     ''');
 
-   // 11. Payroll Runs
+    // 4. Payroll Registration Sheet Runs
     await db.execute('''
       CREATE TABLE payroll (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         date TEXT,
+        emp_id TEXT,
         employee_name TEXT,
+        basic_salary REAL,
+        taxable_allowance REAL,
+        nontaxable_allowance REAL,
         gross_salary REAL,
         income_tax REAL,
         employee_pension REAL,
@@ -183,46 +250,21 @@ class DatabaseHelper {
       )
     ''');
 
-    // 12. General Journal Entries (Peachtree Accounting Tasks)
+    // 5. Multi-Line General Journal Entries (Double-Entry Dr/Cr)
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS journal_entries (
+      CREATE TABLE journal_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        voucher_no TEXT,
         date TEXT,
         reference_no TEXT,
         description TEXT,
-        debit_account TEXT,
-        credit_account TEXT,
-        amount REAL
+        account_id TEXT,
+        account_name TEXT,
+        debit REAL DEFAULT 0,
+        credit REAL DEFAULT 0
       )
     ''');
-
-    // Seed Default Peachtree Chart of Accounts (Less Liquid -> More Liquid)
-    await _seedDefaultAccounts(db);
-  }
-
-  Future<void> _seedDefaultAccounts(Database db) async {
-    final defaults = [
-      {'account_id': '1100', 'account_name': 'Land & Buildings (PPE)', 'account_type': 'Non-Current Asset', 'liquidity_rank': 1},
-      {'account_id': '1200', 'account_name': 'Machinery & Vehicles', 'account_type': 'Non-Current Asset', 'liquidity_rank': 2},
-      {'account_id': '1300', 'account_name': 'Office Furniture & Computers', 'account_type': 'Non-Current Asset', 'liquidity_rank': 3},
-      {'account_id': '1400', 'account_name': 'Merchandise Inventory', 'account_type': 'Current Asset', 'liquidity_rank': 4},
-      {'account_id': '1500', 'account_name': 'Accounts & Note Receivable', 'account_type': 'Current Asset', 'liquidity_rank': 5},
-      {'account_id': '1550', 'account_name': 'Withholding Tax Receivable (3%)', 'account_type': 'Current Asset', 'liquidity_rank': 6},
-      {'account_id': '1600', 'account_name': 'Cash on Hand & at Bank', 'account_type': 'Current Asset', 'liquidity_rank': 7},
-      {'account_id': '3100', 'account_name': 'Paid-in Capital', 'account_type': 'Capital', 'liquidity_rank': 8},
-      {'account_id': '3200', 'account_name': 'Retained Earnings', 'account_type': 'Capital', 'liquidity_rank': 9},
-      {'account_id': '2500', 'account_name': 'Long-Term Bank Loan', 'account_type': 'Non-Current Liability', 'liquidity_rank': 10},
-      {'account_id': '2100', 'account_name': 'Accounts & Notes Payable', 'account_type': 'Current Liability', 'liquidity_rank': 11},
-      {'account_id': '2200', 'account_name': 'VAT Payable (15%)', 'account_type': 'Current Liability', 'liquidity_rank': 12},
-      {'account_id': '2300', 'account_name': 'WHT & Payroll Tax Payable', 'account_type': 'Current Liability', 'liquidity_rank': 13},
-      {'account_id': '2400', 'account_name': 'Pension Payable (7% + 11%)', 'account_type': 'Current Liability', 'liquidity_rank': 14},
-      {'account_id': '4100', 'account_name': 'Sales Revenue', 'account_type': 'Revenue', 'liquidity_rank': 15},
-      {'account_id': '5100', 'account_name': 'Cost of Goods Sold', 'account_type': 'Expense', 'liquidity_rank': 16},
-      {'account_id': '6100', 'account_name': 'Operating & Admin Expenses', 'account_type': 'Expense', 'liquidity_rank': 17},
-    ];
-
-    for (var acc in defaults) {
-      await db.insert('chart_of_accounts', acc);
-    }
   }
 }
+
+      
