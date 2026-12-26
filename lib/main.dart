@@ -806,32 +806,71 @@ class PayrollTaskScreen extends StatefulWidget {
 
   @override
   State<PayrollTaskScreen> createState() => _PayrollTaskScreenState();
+ class PayrollTaskScreen extends StatefulWidget {
+  const PayrollTaskScreen({super.key});
+
+  @override
+  State<PayrollTaskScreen> createState() => _PayrollTaskScreenState();
 }
 
 class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
   final DatabaseHelper _dbHelper = DatabaseHelper();
-  final _formKey = GlobalKey<FormState>();
 
-  final TextEditingController _empNameCtrl = TextEditingController();
-  final TextEditingController _basicSalaryCtrl = TextEditingController();
-  final TextEditingController _allowanceCtrl = TextEditingController(text: '0');
+  Map<String, dynamic>? _company;
+  List<Map<String, dynamic>> _employees = [];
+  List<Map<String, dynamic>> _runs = [];
 
+  Map<String, dynamic>? _selectedEmployee;
+  DateTime _payrollDate = DateTime.now();
+
+  double _basicSalary = 0.0;
+  double _taxableAllowance = 0.0;
+  double _nonTaxableAllowance = 0.0;
+  double _grossSalary = 0.0;
+  double _taxableIncome = 0.0;
   double _incomeTax = 0.0;
   double _empPension = 0.0;
   double _compPension = 0.0;
   double _netPay = 0.0;
-  List<Map<String, dynamic>> _runs = [];
 
   @override
   void initState() {
     super.initState();
-    _loadRuns();
+    _loadData();
   }
 
-  void _recalculate() {
-    double basic = double.tryParse(_basicSalaryCtrl.text) ?? 0.0;
-    double allowance = double.tryParse(_allowanceCtrl.text) ?? 0.0;
-    double taxable = basic + allowance;
+  Future<void> _loadData() async {
+    final db = await _dbHelper.database;
+    final compRows = await db.query('company', limit: 1);
+    _company = compRows.isNotEmpty ? compRows.first : null;
+    _employees = await db.query('employees', orderBy: 'full_name ASC');
+    _runs = await db.query('payroll', orderBy: 'id DESC');
+
+    if (_employees.isNotEmpty && _selectedEmployee == null) {
+      _selectEmployee(_employees.first);
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _selectEmployee(Map<String, dynamic> emp) {
+    double basic = (emp['basic_salary'] as num?)?.toDouble() ?? 0.0;
+
+    double taxAll = ((emp['transport_taxable'] as num?)?.toDouble() ?? 0.0) +
+        ((emp['housing_taxable'] as num?)?.toDouble() ?? 0.0) +
+        ((emp['position_taxable'] as num?)?.toDouble() ?? 0.0) +
+        ((emp['hardship_taxable'] as num?)?.toDouble() ?? 0.0) +
+        ((emp['overtime_taxable'] as num?)?.toDouble() ?? 0.0) +
+        ((emp['other_taxable'] as num?)?.toDouble() ?? 0.0);
+
+    double nonTaxAll = ((emp['transport_nontaxable'] as num?)?.toDouble() ?? 0.0) +
+        ((emp['housing_nontaxable'] as num?)?.toDouble() ?? 0.0) +
+        ((emp['position_nontaxable'] as num?)?.toDouble() ?? 0.0) +
+        ((emp['hardship_nontaxable'] as num?)?.toDouble() ?? 0.0) +
+        ((emp['other_nontaxable'] as num?)?.toDouble() ?? 0.0);
+
+    double gross = basic + taxAll + nonTaxAll;
+    double taxable = basic + taxAll;
 
     double tax = 0.0;
     if (taxable <= 2000) {
@@ -849,139 +888,276 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
     }
 
     setState(() {
-      _incomeTax = tax < 0 ? 0 : tax;
+      _selectedEmployee = emp;
+      _basicSalary = basic;
+      _taxableAllowance = taxAll;
+      _nonTaxableAllowance = nonTaxAll;
+      _grossSalary = gross;
+      _taxableIncome = taxable;
+      _incomeTax = tax < 0 ? 0.0 : tax;
       _empPension = basic * 0.07;
       _compPension = basic * 0.11;
-      _netPay = taxable - _incomeTax - _empPension;
+      _netPay = gross - _incomeTax - _empPension;
     });
   }
 
-  Future<void> _loadRuns() async {
-    final db = await _dbHelper.database;
-    final data = await db.query('payroll', orderBy: 'id DESC');
-    setState(() => _runs = data);
-  }
+  Future<void> _postPayrollSheet() async {
+    if (_selectedEmployee == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('እባክዎ መጀመሪያ በMaintain Employees ሰራተኛ ይመዝግቡ!')),
+      );
+      return;
+    }
 
-  Future<void> _saveRun() async {
-    if (!_formKey.currentState!.validate()) return;
-    double basic = double.parse(_basicSalaryCtrl.text);
-    double allowance = double.tryParse(_allowanceCtrl.text) ?? 0.0;
-    DateTime now = DateTime.now();
     String dateStr =
-        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+        '${_payrollDate.year}-${_payrollDate.month.toString().padLeft(2, '0')}-${_payrollDate.day.toString().padLeft(2, '0')}';
 
     final db = await _dbHelper.database;
     await db.insert('payroll', {
       'date': dateStr,
-      'employee_name': _empNameCtrl.text.trim(),
-      'gross_salary': basic + allowance,
+      'emp_id': _selectedEmployee!['emp_id'],
+      'employee_name': _selectedEmployee!['full_name'],
+      'basic_salary': _basicSalary,
+      'taxable_allowance': _taxableAllowance,
+      'nontaxable_allowance': _nonTaxableAllowance,
+      'gross_salary': _grossSalary,
       'income_tax': _incomeTax,
       'employee_pension': _empPension,
       'employer_pension': _compPension,
       'net_pay': _netPay,
     });
 
-    _empNameCtrl.clear();
-    _basicSalaryCtrl.clear();
-    _allowanceCtrl.text = '0';
-    _recalculate();
-    _loadRuns();
+    await _loadData();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Payroll Registration Sheet ላይ ተመዝግቧል!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    }
   }
-
-  @override
+   @override
   Widget build(BuildContext context) {
+    String dateStr =
+        '${_payrollDate.year}-${_payrollDate.month.toString().padLeft(2, '0')}-${_payrollDate.day.toString().padLeft(2, '0')}';
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Payroll & Pension Entry (2,000+)'),
+        title: const Text('Payroll Registration Sheet'),
         backgroundColor: Colors.deepPurple.shade700,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.print),
+            tooltip: 'Print Payroll Sheet',
+            onPressed: () {
+              ExportService.exportAndPrintPdf(
+                company: _company,
+                reportTitle: 'PAYROLL REGISTRATION SHEET',
+                periodLabel: 'Payroll Date: $dateStr',
+                lines: _runs
+                    .map((r) => ReportExportLine(
+                          label:
+                              '${r['emp_id']} - ${r['employee_name']} (Basic: ${r['basic_salary']}, Tax: ${(r['income_tax'] as num).toStringAsFixed(2)}, Pen 7%+11%: ${(((r['employee_pension'] as num) + (r['employer_pension'] as num))).toStringAsFixed(2)})',
+                          amount: (r['net_pay'] as num).toDouble(),
+                          isBold: true,
+                        ))
+                    .toList(),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.table_view),
+            tooltip: 'Export Excel Payroll Sheet',
+            onPressed: () {
+              ExportService.exportToExcel(
+                company: _company,
+                reportTitle: 'PAYROLL REGISTRATION SHEET',
+                periodLabel: 'Payroll Date: $dateStr',
+                lines: _runs
+                    .map((r) => ReportExportLine(
+                          label:
+                              '${r['emp_id']} - ${r['employee_name']} | Gross: ${r['gross_salary']} | Tax: ${(r['income_tax'] as num).toStringAsFixed(2)} | EmpPen: ${(r['employee_pension'] as num).toStringAsFixed(2)} | CompPen: ${(r['employer_pension'] as num).toStringAsFixed(2)}',
+                          amount: (r['net_pay'] as num).toDouble(),
+                        ))
+                    .toList(),
+              );
+            },
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(14),
         child: Column(
           children: [
             Card(
+              elevation: 3,
               child: Padding(
                 padding: const EdgeInsets.all(14),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    children: [
-                      TextFormField(
-                        controller: _empNameCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Employee Full Name',
-                          border: OutlineInputBorder(),
-                          isDense: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text('Payroll Date: $dateStr',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.bold)),
                         ),
-                        validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        controller: _basicSalaryCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Basic Salary (ETB)',
-                          border: OutlineInputBorder(),
-                          isDense: true,
+                        TextButton.icon(
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _payrollDate,
+                              firstDate: DateTime(2020),
+                              lastDate: DateTime(2035),
+                            );
+                            if (picked != null) {
+                              setState(() => _payrollDate = picked);
+                            }
+                          },
+                          icon: const Icon(Icons.calendar_today, size: 16),
+                          label: const Text('Pick Date'),
                         ),
-                        onChanged: (_) => _recalculate(),
-                        validator: (v) => double.tryParse(v ?? '') == null ? 'Enter valid amount' : null,
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<Map<String, dynamic>>(
+                      value: _selectedEmployee,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Select Employee Name (From Maintain) *',
+                        border: OutlineInputBorder(),
+                        isDense: true,
                       ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        controller: _allowanceCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Taxable Allowance (ETB)',
-                          border: OutlineInputBorder(),
-                          isDense: true,
+                      items: _employees
+                          .map((e) => DropdownMenuItem(
+                                value: e,
+                                child: Text(
+                                    '${e['emp_id']} - ${e['full_name']} (${e['position']})',
+                                    style: const TextStyle(fontSize: 13)),
+                              ))
+                          .toList(),
+                      onChanged: (emp) {
+                        if (emp != null) _selectEmployee(emp);
+                      },
+                    ),
+                    if (_employees.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text(
+                          'በMaintain -> 6. Employees ውስጥ ሰራተኞችን ሲመዘግቡ እዚህ በራሱ ይመጣሉ!',
+                          style: TextStyle(color: Colors.red, fontSize: 12),
                         ),
-                        onChanged: (_) => _recalculate(),
                       ),
-                      const Divider(height: 20),
-                      _line('Employment Income Tax (2,000+ Rule):', _incomeTax),
-                      _line('Employee Pension (7%):', _empPension),
-                      _line('Employer Pension (11%):', _compPension),
-                      const Divider(),
-                      _line('Net Pay:', _netPay, bold: true),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.deepPurple.shade700,
-                            foregroundColor: Colors.white,
-                          ),
-                          onPressed: _saveRun,
-                          child: const Text('Post Payroll Entry'),
+                    const Divider(height: 20),
+                    _line('Basic Monthly Salary:', _basicSalary),
+                    _line('Total Taxable Allowances:', _taxableAllowance),
+                    _line('Total Non-Taxable Allowances:', _nonTaxableAllowance),
+                    const Divider(),
+                    _line('Gross Salary (Basic + All Allowances):', _grossSalary,
+                        bold: true),
+                    _line('Taxable Income (Basic + Taxable All.):',
+                        _taxableIncome),
+                    _line('Employment Income Tax (2,000+ Rule):', _incomeTax),
+                    _line('Employee Pension (7%):', _empPension),
+                    _line('Employer Pension Contribution (11%):', _compPension),
+                    const Divider(thickness: 1.5),
+                    _line('Net Pay (Take-Home ETB):', _netPay, bold: true),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.deepPurple.shade700,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
+                        onPressed: _postPayrollSheet,
+                        icon: const Icon(Icons.playlist_add_check),
+                        label: const Text('Post to Payroll Registration Sheet'),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            ListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _runs.length,
-              itemBuilder: (ctx, i) {
-                final r = _runs[i];
-                return Card(
-                  child: ListTile(
-                    title: Text('${r['employee_name']} (${r['date']})'),
-                    subtitle: Text(
-                      'Gross: ${r['gross_salary']} | Tax: ${(r['income_tax'] as num).toStringAsFixed(2)} | Pension: ${((r['employee_pension'] as num) + (r['employer_pension'] as num)).toStringAsFixed(2)}',
+                      const SizedBox(height: 14),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Posted Payroll Registration Sheet',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, color: Colors.indigo),
                     ),
-                    trailing: Text(
-                      '${(r['net_pay'] as num).toStringAsFixed(2)} ETB',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        headingRowColor: MaterialStateProperty.all(
+                            Colors.deepPurple.shade50),
+                        columnSpacing: 16,
+                        columns: const [
+                          DataColumn(label: Text('Date')),
+                          DataColumn(label: Text('Employee')),
+                          DataColumn(label: Text('Basic'), numeric: true),
+                          DataColumn(label: Text('Tax All.'), numeric: true),
+                          DataColumn(label: Text('Non-Tax'), numeric: true),
+                          DataColumn(label: Text('Gross'), numeric: true),
+                          DataColumn(label: Text('Inc. Tax'), numeric: true),
+                          DataColumn(label: Text('Pen 7%'), numeric: true),
+                          DataColumn(label: Text('Pen 11%'), numeric: true),
+                          DataColumn(label: Text('Net Pay'), numeric: true),
+                        ],
+                        rows: _runs.map((r) {
+                          return DataRow(cells: [
+                            DataCell(Text('${r['date'] ?? ''}')),
+                            DataCell(Text(
+                                '${r['emp_id'] ?? ''} - ${r['employee_name'] ?? ''}')),
+                            DataCell(Text(
+                                ((r['basic_salary'] as num?)?.toDouble() ?? 0)
+                                    .toStringAsFixed(2))),
+                            DataCell(Text(((r['taxable_allowance'] as num?)
+                                        ?.toDouble() ??
+                                    0)
+                                .toStringAsFixed(2))),
+                            DataCell(Text(((r['nontaxable_allowance'] as num?)
+                                        ?.toDouble() ??
+                                    0)
+                                .toStringAsFixed(2))),
+                            DataCell(Text(
+                                ((r['gross_salary'] as num?)?.toDouble() ?? 0)
+                                    .toStringAsFixed(2))),
+                            DataCell(Text(
+                                ((r['income_tax'] as num?)?.toDouble() ?? 0)
+                                    .toStringAsFixed(2))),
+                            DataCell(Text(
+                                ((r['employee_pension'] as num?)?.toDouble() ??
+                                        0)
+                                    .toStringAsFixed(2))),
+                            DataCell(Text(
+                                ((r['employer_pension'] as num?)?.toDouble() ??
+                                        0)
+                                    .toStringAsFixed(2))),
+                            DataCell(Text(
+                              ((r['net_pay'] as num?)?.toDouble() ?? 0)
+                                  .toStringAsFixed(2),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.green),
+                            )),
+                          ]);
+                        }).toList(),
+                      ),
                     ),
-                  ),
-                );
-              },
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -995,10 +1171,16 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
-          Text('${v.toStringAsFixed(2)} ETB', style: TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.w600)),
+          Text(label,
+              style: TextStyle(
+                  fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
+          Text('${v.toStringAsFixed(2)} ETB',
+              style: TextStyle(
+                  fontWeight: bold ? FontWeight.bold : FontWeight.w600)),
         ],
       ),
     );
   }
 }
+  
+    
