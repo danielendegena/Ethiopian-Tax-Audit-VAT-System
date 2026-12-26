@@ -9,6 +9,7 @@ import 'sales_screen.dart';
 import 'purchases_screen.dart';
 import 'reports_screen.dart';
 import 'accounting_tasks_screen.dart';
+import 'export_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -288,6 +289,7 @@ class AccountingDashboardScreen extends StatefulWidget {
 class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
   final DatabaseHelper _dbHelper = DatabaseHelper();
 
+  List<Map<String, dynamic>> _companies = [];
   Map<String, dynamic>? _company;
   double _totalSales = 0.0;
   double _totalPurchases = 0.0;
@@ -304,12 +306,37 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
     setState(() => _isLoading = true);
     final db = await _dbHelper.database;
 
-    final compRows = await db.query('company', limit: 1);
-    _company = compRows.isNotEmpty ? compRows.first : null;
+    _companies = await db.query('company', orderBy: 'id ASC');
+
+    if (_companies.isEmpty) {
+      _company = null;
+      setState(() {
+        _totalSales = 0.0;
+        _totalPurchases = 0.0;
+        _netVat = 0.0;
+        _isLoading = false;
+      });
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _openCompanySetupDialog(isNewCompany: true);
+        });
+      }
+      return;
+    }
+
+    final matched = _companies.where((c) => c['id'] == DatabaseHelper.currentCompanyId).toList();
+    if (matched.isNotEmpty) {
+      _company = matched.first;
+    } else {
+      _company = _companies.first;
+      DatabaseHelper.currentCompanyId = _company!['id'] as int;
+    }
+
+    int compId = DatabaseHelper.currentCompanyId;
 
     double salesSum = 0.0;
     double outVat = 0.0;
-    final sales = await db.query('sales');
+    final sales = await db.query('sales', where: 'company_id = ?', whereArgs: [compId]);
     for (var s in sales) {
       salesSum += (s['amount'] as num?)?.toDouble() ?? 0.0;
       outVat += (s['vat_amount'] as num?)?.toDouble() ?? 0.0;
@@ -317,7 +344,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
 
     double purchSum = 0.0;
     double inVat = 0.0;
-    final purch = await db.query('purchases');
+    final purch = await db.query('purchases', where: 'company_id = ?', whereArgs: [compId]);
     for (var p in purch) {
       purchSum += (p['amount'] as num?)?.toDouble() ?? 0.0;
       inVat += (p['vat_amount'] as num?)?.toDouble() ?? 0.0;
@@ -329,27 +356,22 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
       _netVat = outVat - inVat;
       _isLoading = false;
     });
-
-    if (_company == null && mounted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _openCompanySetupDialog();
-      });
-    }
   }
+    void _openCompanySetupDialog({required bool isNewCompany}) {
+    final existing = isNewCompany ? null : _company;
 
-  void _openCompanySetupDialog() {
-    final nameCtrl = TextEditingController(text: _company?['name'] ?? '');
-    final tinCtrl = TextEditingController(text: _company?['tin_no'] ?? '');
-    final vatRegCtrl = TextEditingController(text: _company?['vat_reg_no'] ?? '');
-    final addressCtrl = TextEditingController(text: _company?['address'] ?? '');
-    final phoneCtrl = TextEditingController(text: _company?['phone_no'] ?? '');
-    final emailCtrl = TextEditingController(text: _company?['email'] ?? '');
-    final capCtrl = TextEditingController(text: (_company?['capital'] ?? 0).toString());
-    final loanCtrl = TextEditingController(text: (_company?['long_term_loan'] ?? 0).toString());
+    final nameCtrl = TextEditingController(text: existing?['name'] ?? '');
+    final tinCtrl = TextEditingController(text: existing?['tin_no'] ?? '');
+    final vatRegCtrl = TextEditingController(text: existing?['vat_reg_no'] ?? '');
+    final addressCtrl = TextEditingController(text: existing?['address'] ?? '');
+    final phoneCtrl = TextEditingController(text: existing?['phone_no'] ?? '');
+    final emailCtrl = TextEditingController(text: existing?['email'] ?? '');
+    final capCtrl = TextEditingController(text: (existing?['capital'] ?? 0).toString());
+    final loanCtrl = TextEditingController(text: (existing?['long_term_loan'] ?? 0).toString());
 
-    String selectedCategory = _company?['category'] ?? 'Category A';
-    String selectedEntity = _company?['business_entity'] ?? 'PLC';
-    String selectedType = _company?['business_type'] ?? 'Merchandise';
+    String selectedCategory = existing?['category'] ?? 'Category A';
+    String selectedEntity = existing?['business_entity'] ?? 'PLC';
+    String selectedType = existing?['business_type'] ?? 'Merchandise';
 
     final entities = [
       'PLC',
@@ -372,12 +394,15 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
 
     if (!entities.contains(selectedEntity)) selectedEntity = entities.first;
     if (!types.contains(selectedType)) selectedType = types.first;
-        showDialog(
+
+    showDialog(
       context: context,
-      barrierDismissible: _company != null,
+      barrierDismissible: _companies.isNotEmpty,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('የድርጅት መረጃ መሙያ (Company Information)'),
+          title: Text(isNewCompany
+              ? 'አዲስ ድርጅት መፍጠሪያ (Add New Company)'
+              : 'የድርጅት መረጃ ማስተካከያ (Edit Company Info)'),
           content: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
@@ -534,7 +559,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
             ),
           ),
           actions: [
-            if (_company != null)
+            if (_companies.isNotEmpty)
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('ዝጋ'),
@@ -547,8 +572,8 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
               onPressed: () async {
                 if (nameCtrl.text.trim().isEmpty) return;
                 final db = await _dbHelper.database;
-                await db.delete('company');
-                await db.insert('company', {
+
+                final data = {
                   'name': nameCtrl.text.trim(),
                   'tin_no': tinCtrl.text.trim(),
                   'vat_reg_no': vatRegCtrl.text.trim(),
@@ -560,18 +585,329 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                   'email': emailCtrl.text.trim(),
                   'capital': double.tryParse(capCtrl.text) ?? 0.0,
                   'long_term_loan': double.tryParse(loanCtrl.text) ?? 0.0,
-                });
+                };
+
+                if (isNewCompany) {
+                  int newId = await db.insert('company', data);
+                  DatabaseHelper.currentCompanyId = newId;
+                } else if (existing != null) {
+                  await db.update(
+                    'company',
+                    data,
+                    where: 'id = ?',
+                    whereArgs: [existing['id']],
+                  );
+                }
+
+                if (mounted) Navigator.pop(ctx);
+                  Future<void> _loadDashboard() async {
+    setState(() => _isLoading = true);
+    final db = await _dbHelper.database;
+
+    _companies = await db.query('company', orderBy: 'id ASC');
+
+    if (_companies.isEmpty) {
+      _company = null;
+      setState(() {
+        _totalSales = 0.0;
+        _totalPurchases = 0.0;
+        _netVat = 0.0;
+        _isLoading = false;
+      });
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _openCompanySetupDialog(isNewCompany: true);
+        });
+      }
+      return;
+    }
+
+    final matched = _companies.where((c) => c['id'] == DatabaseHelper.currentCompanyId).toList();
+    if (matched.isNotEmpty) {
+      _company = matched.first;
+    } else {
+      _company = _companies.first;
+      DatabaseHelper.currentCompanyId = _company!['id'] as int;
+    }
+
+    int compId = DatabaseHelper.currentCompanyId;
+
+    double salesSum = 0.0;
+    double outVat = 0.0;
+    final sales = await db.query('sales', where: 'company_id = ?', whereArgs: [compId]);
+    for (var s in sales) {
+      salesSum += (s['amount'] as num?)?.toDouble() ?? 0.0;
+      outVat += (s['vat_amount'] as num?)?.toDouble() ?? 0.0;
+    }
+
+    double purchSum = 0.0;
+    double inVat = 0.0;
+    final purch = await db.query('purchases', where: 'company_id = ?', whereArgs: [compId]);
+    for (var p in purch) {
+      purchSum += (p['amount'] as num?)?.toDouble() ?? 0.0;
+      inVat += (p['vat_amount'] as num?)?.toDouble() ?? 0.0;
+    }
+
+    setState(() {
+      _totalSales = salesSum;
+      _totalPurchases = purchSum;
+      _netVat = outVat - inVat;
+      _isLoading = false;
+    });
+  }
+
+  void _openCompanySetupDialog({required bool isNewCompany}) {
+    final existing = isNewCompany ? null : _company;
+
+    final nameCtrl = TextEditingController(text: existing?['name'] ?? '');
+    final tinCtrl = TextEditingController(text: existing?['tin_no'] ?? '');
+    final vatRegCtrl = TextEditingController(text: existing?['vat_reg_no'] ?? '');
+    final addressCtrl = TextEditingController(text: existing?['address'] ?? '');
+    final phoneCtrl = TextEditingController(text: existing?['phone_no'] ?? '');
+    final emailCtrl = TextEditingController(text: existing?['email'] ?? '');
+    final capCtrl = TextEditingController(text: (existing?['capital'] ?? 0).toString());
+    final loanCtrl = TextEditingController(text: (existing?['long_term_loan'] ?? 0).toString());
+
+    String selectedCategory = existing?['category'] ?? 'Category A';
+    String selectedEntity = existing?['business_entity'] ?? 'PLC';
+    String selectedType = existing?['business_type'] ?? 'Merchandise';
+
+    final entities = [
+      'PLC',
+      'Sole Proprietorship',
+      'Partnership',
+      'Share Company',
+      'NGO',
+      'Public Sector',
+      'Cooperative',
+    ];
+
+    final types = [
+      'Merchandise',
+      'Service',
+      'Manufacturing',
+      'Construction',
+      'Import & Export',
+      'Agriculture',
+    ];
+
+    if (!entities.contains(selectedEntity)) selectedEntity = entities.first;
+    if (!types.contains(selectedType)) selectedType = types.first;
+        showDialog(
+      context: context,
+      barrierDismissible: _companies.isNotEmpty,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(isNewCompany
+              ? 'አዲስ ድርጅት መፍጠሪያ (Add New Company)'
+              : 'የድርጅት መረጃ ማስተካከያ (Edit Company Info)'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Company Name (የድርጅቱ ስም) *',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: tinCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'TIN No *',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: vatRegCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'VAT Registration No',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: selectedCategory,
+                    decoration: const InputDecoration(
+                      labelText: 'Taxpayer Category (A or B)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: ['Category A', 'Category B']
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => selectedCategory = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: selectedEntity,
+                    decoration: const InputDecoration(
+                      labelText: 'Business Entity',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: entities
+                        .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => selectedEntity = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: selectedType,
+                    decoration: const InputDecoration(
+                      labelText: 'Business Type',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: types
+                        .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => selectedType = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: addressCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Address (ከተማ / ክፍለ ከተማ / ወረዳ / የቤት ቁጥር)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: phoneCtrl,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(
+                            labelText: 'Phone No',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: emailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          decoration: const InputDecoration(
+                            labelText: 'Email',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: capCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Paid-in Capital (ETB)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: loanCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Long-Term Loan (ETB)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            if (_companies.isNotEmpty)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('ዝጋ'),
+              ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF004D40),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                final db = await _dbHelper.database;
+
+                final data = {
+                  'name': nameCtrl.text.trim(),
+                  'tin_no': tinCtrl.text.trim(),
+                  'vat_reg_no': vatRegCtrl.text.trim(),
+                  'category': selectedCategory,
+                  'business_entity': selectedEntity,
+                  'business_type': selectedType,
+                  'address': addressCtrl.text.trim(),
+                  'phone_no': phoneCtrl.text.trim(),
+                  'email': emailCtrl.text.trim(),
+                  'capital': double.tryParse(capCtrl.text) ?? 0.0,
+                  'long_term_loan': double.tryParse(loanCtrl.text) ?? 0.0,
+                };
+
+                if (isNewCompany) {
+                  int newId = await db.insert('company', data);
+                  DatabaseHelper.currentCompanyId = newId;
+                } else if (existing != null) {
+                  await db.update(
+                    'company',
+                    data,
+                    where: 'id = ?',
+                    whereArgs: [existing['id']],
+                  );
+                }
+
                 if (mounted) Navigator.pop(ctx);
                 _loadDashboard();
               },
-              child: const Text('Save Company Info'),
+              child: Text(isNewCompany ? 'Create Company' : 'Update Company'),
             ),
           ],
         ),
       ),
     );
   }
-    @override
+      @override
   Widget build(BuildContext context) {
     String compName = _company?['name'] ?? 'Setup Company Information';
     String tin = _company?['tin_no'] ?? '-';
@@ -581,14 +917,44 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('EthioTax & IFRS Accounting System'),
+        title: _companies.isEmpty
+            ? const Text('EthioTax & IFRS Accounting')
+            : DropdownButtonHideUnderline(
+                child: DropdownButton<int>(
+                  value: DatabaseHelper.currentCompanyId,
+                  dropdownColor: const Color(0xFF004D40),
+                  icon: const Icon(Icons.arrow_drop_down, color: Colors.amber),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                  items: _companies.map((c) {
+                    return DropdownMenuItem<int>(
+                      value: c['id'] as int,
+                      child: Text(
+                        '${c['name']} (TIN: ${c['tin_no'] ?? '-'})',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: (selectedId) {
+                    if (selectedId != null) {
+                      setState(() {
+                        DatabaseHelper.currentCompanyId = selectedId;
+                      });
+                      _loadDashboard();
+                    }
+                  },
+                ),
+              ),
         backgroundColor: const Color(0xFF004D40),
         foregroundColor: Colors.white,
         actions: [
           IconButton(
-            icon: const Icon(Icons.business),
-            tooltip: 'Company Information',
-            onPressed: _openCompanySetupDialog,
+            icon: const Icon(Icons.add_business, color: Colors.amber),
+            tooltip: 'አዲስ ድርጅት ጨምር (Add Company)',
+            onPressed: () => _openCompanySetupDialog(isNewCompany: true),
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -625,7 +991,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                                 ),
                               ),
                               OutlinedButton.icon(
-                                onPressed: _openCompanySetupDialog,
+                                onPressed: () => _openCompanySetupDialog(isNewCompany: false),
                                 icon: const Icon(Icons.edit, size: 16),
                                 label: const Text('Edit Info'),
                               ),
@@ -673,10 +1039,10 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                                    _navTile(
+                  _navTile(
                     icon: Icons.account_tree,
                     title: '1. MAINTAIN (Master Records & Setup)',
-                    subtitle: 'Chart of Accounts, Customers, Vendors, Inventory, Fixed Assets, Employees',
+                    subtitle: 'Chart of Accounts (16 Types), Customers, Vendors, Inventory, Fixed Assets, Employees',
                     color: Colors.blueGrey.shade800,
                     onTap: () async {
                       await Navigator.push(
@@ -773,40 +1139,36 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
             ),
             const Text('ETB', style: TextStyle(fontSize: 10, color: Colors.black45)),
           ],
+                    ),
         ),
-      ),
-    );
-  }
+      );
+    }
 
-  Widget _navTile({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      elevation: 2,
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: color.withOpacity(0.15),
-          child: Icon(icon, color: color),
+    Widget _navTile({
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required Color color,
+      required VoidCallback onTap,
+    }) {
+      return Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        elevation: 2,
+        child: ListTile(
+          leading: CircleAvatar(
+            backgroundColor: color.withOpacity(0.15),
+            child: Icon(icon, color: color),
+          ),
+          title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+          subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: onTap,
         ),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-        subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
-      ),
-    );
-  }
+      );
+    }
 }
-class PayrollTaskScreen extends StatefulWidget {
-  const PayrollTaskScreen({super.key});
 
-  @override
-  State<PayrollTaskScreen> createState() => _PayrollTaskScreenState();
- class PayrollTaskScreen extends StatefulWidget {
+class PayrollTaskScreen extends StatefulWidget {
   const PayrollTaskScreen({super.key});
 
   @override
@@ -841,15 +1203,28 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
 
   Future<void> _loadData() async {
     final db = await _dbHelper.database;
-    final compRows = await db.query('company', limit: 1);
-    _company = compRows.isNotEmpty ? compRows.first : null;
-    _employees = await db.query('employees', orderBy: 'full_name ASC');
-    _runs = await db.query('payroll', orderBy: 'id DESC');
+    int compId = DatabaseHelper.currentCompanyId;
 
-    if (_employees.isNotEmpty && _selectedEmployee == null) {
+    final compRows = await db.query('company', where: 'id = ?', whereArgs: [compId], limit: 1);
+    _company = compRows.isNotEmpty ? compRows.first : null;
+    _employees = await db.query('employees', where: 'company_id = ?', whereArgs: [compId], orderBy: 'full_name ASC');
+    _runs = await db.query('payroll', where: 'company_id = ?', whereArgs: [compId], orderBy: 'id DESC');
+
+    if (_employees.isNotEmpty) {
       _selectEmployee(_employees.first);
     } else {
-      setState(() {});
+      setState(() {
+        _selectedEmployee = null;
+        _basicSalary = 0.0;
+        _taxableAllowance = 0.0;
+        _nonTaxableAllowance = 0.0;
+        _grossSalary = 0.0;
+        _taxableIncome = 0.0;
+        _incomeTax = 0.0;
+        _empPension = 0.0;
+        _compPension = 0.0;
+        _netPay = 0.0;
+      });
     }
   }
 
@@ -914,6 +1289,7 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
 
     final db = await _dbHelper.database;
     await db.insert('payroll', {
+      'company_id': DatabaseHelper.currentCompanyId,
       'date': dateStr,
       'emp_id': _selectedEmployee!['emp_id'],
       'employee_name': _selectedEmployee!['full_name'],
@@ -937,7 +1313,8 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
       );
     }
   }
-   @override
+
+  @override
   Widget build(BuildContext context) {
     String dateStr =
         '${_payrollDate.year}-${_payrollDate.month.toString().padLeft(2, '0')}-${_payrollDate.day.toString().padLeft(2, '0')}';
@@ -1002,8 +1379,7 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
                       children: [
                         Expanded(
                           child: Text('Payroll Date: $dateStr',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.bold)),
+                              style: const TextStyle(fontWeight: FontWeight.bold)),
                         ),
                         TextButton.icon(
                           onPressed: () async {
@@ -1036,7 +1412,7 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
                                 value: e,
                                 child: Text(
                                     '${e['emp_id']} - ${e['full_name']} (${e['position']})',
-                                    style: const TextStyle(fontSize: 13)),
+                                                                      style: const TextStyle(fontSize: 13)),
                               ))
                           .toList(),
                       onChanged: (emp) {
@@ -1056,10 +1432,8 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
                     _line('Total Taxable Allowances:', _taxableAllowance),
                     _line('Total Non-Taxable Allowances:', _nonTaxableAllowance),
                     const Divider(),
-                    _line('Gross Salary (Basic + All Allowances):', _grossSalary,
-                        bold: true),
-                    _line('Taxable Income (Basic + Taxable All.):',
-                        _taxableIncome),
+                    _line('Gross Salary (Basic + All Allowances):', _grossSalary, bold: true),
+                    _line('Taxable Income (Basic + Taxable All.):', _taxableIncome),
                     _line('Employment Income Tax (2,000+ Rule):', _incomeTax),
                     _line('Employee Pension (7%):', _empPension),
                     _line('Employer Pension Contribution (11%):', _compPension),
@@ -1083,7 +1457,7 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
                 ),
               ),
             ),
-                      const SizedBox(height: 14),
+            const SizedBox(height: 14),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(10),
@@ -1092,15 +1466,13 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
                   children: [
                     const Text(
                       'Posted Payroll Registration Sheet',
-                      style: TextStyle(
-                          fontWeight: FontWeight.bold, color: Colors.indigo),
+                      style: TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo),
                     ),
                     const SizedBox(height: 8),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: DataTable(
-                        headingRowColor: MaterialStateProperty.all(
-                            Colors.deepPurple.shade50),
+                        headingRowColor: MaterialStateProperty.all(Colors.deepPurple.shade50),
                         columnSpacing: 16,
                         columns: const [
                           DataColumn(label: Text('Date')),
@@ -1117,39 +1489,17 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
                         rows: _runs.map((r) {
                           return DataRow(cells: [
                             DataCell(Text('${r['date'] ?? ''}')),
+                            DataCell(Text('${r['emp_id'] ?? ''} - ${r['employee_name'] ?? ''}')),
+                            DataCell(Text(((r['basic_salary'] as num?)?.toDouble() ?? 0).toStringAsFixed(2))),
+                            DataCell(Text(((r['taxable_allowance'] as num?)?.toDouble() ?? 0).toStringAsFixed(2))),
+                            DataCell(Text(((r['nontaxable_allowance'] as num?)?.toDouble() ?? 0).toStringAsFixed(2))),
+                            DataCell(Text(((r['gross_salary'] as num?)?.toDouble() ?? 0).toStringAsFixed(2))),
+                            DataCell(Text(((r['income_tax'] as num?)?.toDouble() ?? 0).toStringAsFixed(2))),
+                            DataCell(Text(((r['employee_pension'] as num?)?.toDouble() ?? 0).toStringAsFixed(2))),
+                            DataCell(Text(((r['employer_pension'] as num?)?.toDouble() ?? 0).toStringAsFixed(2))),
                             DataCell(Text(
-                                '${r['emp_id'] ?? ''} - ${r['employee_name'] ?? ''}')),
-                            DataCell(Text(
-                                ((r['basic_salary'] as num?)?.toDouble() ?? 0)
-                                    .toStringAsFixed(2))),
-                            DataCell(Text(((r['taxable_allowance'] as num?)
-                                        ?.toDouble() ??
-                                    0)
-                                .toStringAsFixed(2))),
-                            DataCell(Text(((r['nontaxable_allowance'] as num?)
-                                        ?.toDouble() ??
-                                    0)
-                                .toStringAsFixed(2))),
-                            DataCell(Text(
-                                ((r['gross_salary'] as num?)?.toDouble() ?? 0)
-                                    .toStringAsFixed(2))),
-                            DataCell(Text(
-                                ((r['income_tax'] as num?)?.toDouble() ?? 0)
-                                    .toStringAsFixed(2))),
-                            DataCell(Text(
-                                ((r['employee_pension'] as num?)?.toDouble() ??
-                                        0)
-                                    .toStringAsFixed(2))),
-                            DataCell(Text(
-                                ((r['employer_pension'] as num?)?.toDouble() ??
-                                        0)
-                                    .toStringAsFixed(2))),
-                            DataCell(Text(
-                              ((r['net_pay'] as num?)?.toDouble() ?? 0)
-                                  .toStringAsFixed(2),
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.green),
+                              ((r['net_pay'] as num?)?.toDouble() ?? 0).toStringAsFixed(2),
+                              style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green),
                             )),
                           ]);
                         }).toList(),
@@ -1171,16 +1521,10 @@ class _PayrollTaskScreenState extends State<PayrollTaskScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label,
-              style: TextStyle(
-                  fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
-          Text('${v.toStringAsFixed(2)} ETB',
-              style: TextStyle(
-                  fontWeight: bold ? FontWeight.bold : FontWeight.w600)),
+          Text(label, style: TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
+          Text('${v.toStringAsFixed(2)} ETB', style: TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.w600)),
         ],
       ),
     );
   }
 }
-  
-    
