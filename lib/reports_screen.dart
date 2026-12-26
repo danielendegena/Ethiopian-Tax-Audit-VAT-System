@@ -84,6 +84,35 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
+  // Category B: <=100k (2%), <=500k (3%), <=1M (5%), <=1.5M (7%), <=2M (9%)
+  // Category A: Business Profit Before Tax * 0.30
+  Map<String, dynamic> _calculateProfitTax(double totalRev, double businessProfitBeforeTax) {
+    String category = (_company?['category'] ?? 'Category A').toString();
+    if (category == 'Category B' && totalRev <= 2000000) {
+      double rate = 0.02;
+      if (totalRev <= 100000) {
+        rate = 0.02;
+      } else if (totalRev <= 500000) {
+        rate = 0.03;
+      } else if (totalRev <= 1000000) {
+        rate = 0.05;
+      } else if (totalRev <= 1500000) {
+        rate = 0.07;
+      } else {
+        rate = 0.09;
+      }
+      return {
+        'tax': totalRev * rate,
+        'note': 'Category B Tax (${(rate * 100).toInt()}% of Total Revenues)',
+      };
+    } else {
+      return {
+        'tax': businessProfitBeforeTax > 0 ? businessProfitBeforeTax * 0.30 : 0.0,
+        'note': 'Category A Tax (30% of Business Profit Before Tax)',
+      };
+    }
+  }
+
   Widget _exportBar(String title, String period, List<ReportExportLine> lines) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -128,10 +157,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     String dateStr = '${_asOfDate.year}-${_asOfDate.month.toString().padLeft(2, '0')}-${_asOfDate.day.toString().padLeft(2, '0')}';
 
     return DefaultTabController(
-      length: 8,
+      length: 14,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Reports & Financial Statements'),
+          title: const Text('14 Tax, Audit & IFRS Reports'),
           backgroundColor: Colors.brown.shade800,
           foregroundColor: Colors.white,
           actions: [
@@ -156,14 +185,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
             unselectedLabelColor: Colors.white70,
             indicatorColor: Colors.amber,
             tabs: [
-              Tab(text: '1. Income Statement'),
-              Tab(text: '2. Balance Sheet (IFRS)'),
-              Tab(text: '3. Cash Flow'),
-              Tab(text: '4. Changes in Equity'),
-              Tab(text: '5. VAT & WHT Summary'),
-              Tab(text: '6. Depreciation Schedule'),
-              Tab(text: '7. Trial Balance'),
-              Tab(text: '8. General Ledger'),
+              Tab(text: '1. VAT Declaration Report'),
+              Tab(text: '2. WHT Declaration Report'),
+              Tab(text: '3. Income Tax & Pension Report'),
+              Tab(text: '4. VAT & WHT Audit Report'),
+              Tab(text: '5. General Audit Report'),
+              Tab(text: '6. Income Statement'),
+              Tab(text: '7. Retained Earnings Statement'),
+              Tab(text: '8. Balance Sheet (IFRS)'),
+              Tab(text: '9. Cash Flow Statement'),
+              Tab(text: '10. Changes in Equity'),
+              Tab(text: '11. Depreciation Schedule'),
+              Tab(text: '12. Trial Balance'),
+              Tab(text: '13. General Ledger'),
+              Tab(text: '14. Chart of Accounts Summary'),
             ],
           ),
         ),
@@ -171,20 +206,241 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ? const Center(child: CircularProgressIndicator())
             : TabBarView(
                 children: [
+                  _buildVatDeclarationTab(dateStr),
+                  _buildWhtDeclarationTab(dateStr),
+                  _buildPayrollDeclarationTab(dateStr),
+                  _buildVatWhtAuditTab(dateStr),
+                  _buildGeneralAuditTab(dateStr),
                   _buildIncomeStatementTab(dateStr),
+                  _buildRetainedEarningsTab(dateStr),
                   _buildBalanceSheetTab(dateStr),
                   _buildCashFlowTab(dateStr),
                   _buildEquityTab(dateStr),
-                  _buildVatWhtTab(dateStr),
                   _buildDepreciationTab(dateStr),
                   _buildTrialBalanceTab(dateStr),
                   _buildGeneralLedgerTab(dateStr),
+                  _buildCoaSummaryTab(dateStr),
                 ],
               ),
       ),
     );
   }
-    Widget _buildIncomeStatementTab(String dateStr) {
+    // 1. MoR VAT Declaration Report
+  Widget _buildVatDeclarationTab(String dateStr) {
+    double stdSales = 0.0, zeroSales = 0.0, exemptSales = 0.0, outVat = 0.0;
+    for (var s in _sales) {
+      double amt = (s['amount'] as num?)?.toDouble() ?? 0.0;
+      String vt = (s['vat_type'] ?? '').toString();
+      if (vt.contains('15%')) {
+        stdSales += amt;
+      } else if (vt.contains('0%')) {
+        zeroSales += amt;
+      } else {
+        exemptSales += amt;
+      }
+      outVat += (s['vat_amount'] as num?)?.toDouble() ?? 0.0;
+    }
+
+    double stdPurchases = 0.0, inVat = 0.0;
+    for (var p in _purchases) {
+      stdPurchases += (p['amount'] as num?)?.toDouble() ?? 0.0;
+      inVat += (p['vat_amount'] as num?)?.toDouble() ?? 0.0;
+    }
+
+    double netVat = outVat - inVat;
+
+    List<ReportExportLine> lines = [
+      ReportExportLine(label: 'Line 10: Standard 15% Taxable Sales', amount: stdSales),
+      ReportExportLine(label: 'Line 15: Zero-Rated Sales (0%)', amount: zeroSales),
+      ReportExportLine(label: 'Line 20: Exempt Sales', amount: exemptSales),
+      ReportExportLine(label: 'Line 25: Total Output VAT (15%)', amount: outVat, isBold: true),
+      ReportExportLine(label: 'Line 30: Total Taxable Purchases & Expenses', amount: stdPurchases),
+      ReportExportLine(label: 'Line 35: Total Input VAT Claimable (15%)', amount: inVat, isBold: true),
+      ReportExportLine(label: netVat >= 0 ? 'Line 40: NET VAT PAYABLE TO MOR' : 'Line 45: NET VAT CREDIT CARRIED FORWARD', amount: netVat.abs(), isBold: true),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _exportBar('MINISTRY OF REVENUES - VAT DECLARATION REPORT', 'Period Ending $dateStr', lines),
+        _reportCard('Output VAT on Sales (ሽያጭ)', [
+          _row('Standard 15% Taxable Sales', stdSales),
+          _row('Zero-Rated Sales (0% Export)', zeroSales),
+          _row('Exempt Sales', exemptSales),
+          const Divider(),
+          _row('Total Output VAT (15%)', outVat, isBold: true),
+        ]),
+        _reportCard(
+          'Input VAT on Purchases (ግዢ)',
+          [
+            _row('Total Taxable Purchases', stdPurchases),
+            _row('Total Input VAT (15%)', inVat, isBold: true),
+          ],
+          footerLabel: netVat >= 0 ? 'Net VAT Payable to MoR' : 'Net VAT Credit',
+          footerValue: netVat.abs(),
+        ),
+      ],
+    );
+  }
+
+  // 2. MoR Withholding Tax (WHT) Declaration Report
+  Widget _buildWhtDeclarationTab(String dateStr) {
+    double wht3Base = 0.0, wht3Tax = 0.0, wht30Base = 0.0, wht30Tax = 0.0;
+    for (var p in _purchases) {
+      double amt = (p['amount'] as num?)?.toDouble() ?? 0.0;
+      double wht = (p['wht_amount'] as num?)?.toDouble() ?? 0.0;
+      String wt = (p['wht_type'] ?? '').toString();
+      if (wt.startsWith('30%')) {
+        wht30Base += amt;
+        wht30Tax += wht;
+      } else if (wt.startsWith('3%')) {
+        wht3Base += amt;
+        wht3Tax += wht;
+      }
+    }
+
+    double whtRec = _sales.fold(0.0, (sum, s) => sum + ((s['wht_amount'] as num?)?.toDouble() ?? 0.0));
+    double totalWhtPayable = wht3Tax + wht30Tax;
+
+    List<ReportExportLine> lines = [
+      ReportExportLine(label: '3% WHT Subject Payments (TIN Provided)', amount: wht3Base),
+      ReportExportLine(label: '3% Withholding Tax Payable', amount: wht3Tax, isBold: true),
+      ReportExportLine(label: '30% WHT Subject Payments (No TIN Provided)', amount: wht30Base),
+      ReportExportLine(label: '30% Withholding Tax Payable', amount: wht30Tax, isBold: true),
+      ReportExportLine(label: 'TOTAL WHT PAYABLE TO MOR', amount: totalWhtPayable, isBold: true),
+      ReportExportLine(label: '3% WHT Receivable (Deducted by Customers)', amount: whtRec),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _exportBar('MINISTRY OF REVENUES - WHT DECLARATION REPORT', 'Period Ending $dateStr', lines),
+        _reportCard(
+          'Withholding Tax Payable & Receivable',
+          [
+            _row('3% WHT Payable (Vendors with TIN)', wht3Tax),
+            _row('30% WHT Payable (Vendors without TIN)', wht30Tax),
+            const Divider(),
+            _row('Total WHT Payable to MoR', totalWhtPayable, isBold: true),
+            _row('3% WHT Receivable (Credit from Customers)', whtRec),
+          ],
+          footerLabel: 'Net WHT Payable',
+          footerValue: totalWhtPayable,
+        ),
+      ],
+    );
+  }
+    // 3. Employment Income Tax & Pension Declaration Report
+  Widget _buildPayrollDeclarationTab(String dateStr) {
+    double totalGross = 0.0, totalTax = 0.0, empPen7 = 0.0, compPen11 = 0.0, totalNet = 0.0;
+    for (var r in _payroll) {
+      totalGross += (r['gross_salary'] as num?)?.toDouble() ?? 0.0;
+      totalTax += (r['income_tax'] as num?)?.toDouble() ?? 0.0;
+      empPen7 += (r['employee_pension'] as num?)?.toDouble() ?? 0.0;
+      compPen11 += (r['employer_pension'] as num?)?.toDouble() ?? 0.0;
+      totalNet += (r['net_pay'] as num?)?.toDouble() ?? 0.0;
+    }
+    double totalPension18 = empPen7 + compPen11;
+
+    List<ReportExportLine> lines = [
+      ..._payroll.map((r) => ReportExportLine(
+            label: '${r['date']} | ${r['emp_id']} - ${r['employee_name']} | Tax: ${r['income_tax']} | Pen(7%+11%): ${((r['employee_pension'] as num) + (r['employer_pension'] as num)).toStringAsFixed(2)}',
+            amount: (r['net_pay'] as num).toDouble(),
+          )),
+      ReportExportLine(label: 'Total Gross Payroll', amount: totalGross),
+      ReportExportLine(label: 'Total Employment Income Tax Payable', amount: totalTax, isBold: true),
+      ReportExportLine(label: 'Total Pension Payable (7% Emp + 11% Employer = 18%)', amount: totalPension18, isBold: true),
+      ReportExportLine(label: 'Total Net Pay Disbursed', amount: totalNet),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _exportBar('EMPLOYMENT INCOME TAX & PENSION DECLARATION REPORT', 'Period Ending $dateStr', lines),
+        _reportCard(
+          'Monthly Payroll Tax & Pension Summary',
+          [
+            _row('Total Gross Salaries & Allowances', totalGross),
+            _row('Employment Income Tax Payable (Schedule A)', totalTax, isBold: true),
+            _row('Employee Pension Contribution (7%)', empPen7),
+            _row('Employer Pension Contribution (11%)', compPen11),
+            _row('Total Pension Payable (18%)', totalPension18, isBold: true),
+          ],
+          footerLabel: 'Total Tax + Pension Payable to Authorities',
+          footerValue: totalTax + totalPension18,
+        ),
+      ],
+    );
+  }
+
+  // 4. VAT & WHT Audit Report (Invoice-by-Invoice Verification)
+  Widget _buildVatWhtAuditTab(String dateStr) {
+    List<ReportExportLine> lines = [
+      ..._sales.map((s) => ReportExportLine(
+            label: '[SALE] ${s['date']} | Inv:${s['invoice_no']} FS:${s['fs_no']} | ${s['customer_name']} (TIN:${s['customer_tin']}) | OutVAT:${s['vat_amount']} WHT:${s['wht_amount']}',
+            amount: (s['amount'] as num).toDouble(),
+          )),
+      ..._purchases.map((p) => ReportExportLine(
+            label: '[PURCH] ${p['date']} | Bill:${p['bill_no']} Rec:${p['receipt_no']} | ${p['vendor_name']} (TIN:${p['vendor_tin']}) | InVAT:${p['vat_amount']} WHT:${p['wht_amount']}',
+            amount: (p['amount'] as num).toDouble(),
+          )),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _exportBar('VAT & WHT TRANSACTION AUDIT REPORT', 'As of $dateStr', lines),
+        _reportCard(
+          'Sales Output VAT & WHT Audit Trail (${_sales.length} Invoices)',
+          _sales.map((s) => _row('${s['date']} | FS:${s['fs_no']} | ${s['customer_name']} (VAT: ${s['vat_amount']})', (s['amount'] as num).toDouble())).toList(),
+        ),
+        _reportCard(
+          'Purchases Input VAT & WHT Audit Trail (${_purchases.length} Bills)',
+          _purchases.map((p) => _row('${p['date']} | Rec:${p['receipt_no']} | ${p['vendor_name']} (VAT: ${p['vat_amount']})', (p['amount'] as num).toDouble())).toList(),
+        ),
+      ],
+    );
+  }
+
+  // 5. General Audit Report (All System Vouchers & Journal Audit)
+  Widget _buildGeneralAuditTab(String dateStr) {
+    double totalDr = _journals.fold(0.0, (sum, j) => sum + ((j['debit'] as num?)?.toDouble() ?? 0.0));
+    double totalCr = _journals.fold(0.0, (sum, j) => sum + ((j['credit'] as num?)?.toDouble() ?? 0.0));
+
+    List<ReportExportLine> lines = _journals
+        .map((j) => ReportExportLine(
+              label: '${j['date']} | Ref:${j['ref_no']} | ${j['source_doc']} | ${j['account_id']} - ${j['account_name']} | Dr:${j['debit']} Cr:${j['credit']}',
+              amount: ((j['debit'] as num?)?.toDouble() ?? 0) > 0 ? (j['debit'] as num).toDouble() : -(j['credit'] as num).toDouble(),
+            ))
+        .toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _exportBar('GENERAL AUDIT REPORT (ALL SOURCE DOCUMENTS)', 'As of $dateStr', lines),
+        _reportCard(
+          'Double-Entry Audit Integrity Check',
+          [
+            _row('Total Journal Entries Count', _journals.length.toDouble()),
+            _row('Total Audited Debits (Dr)', totalDr),
+            _row('Total Audited Credits (Cr)', totalCr),
+          ],
+          footerLabel: (totalDr - totalCr).abs() < 0.01 ? 'Audit Status: BALANCED' : 'Audit Status: OUT OF BALANCE',
+          footerValue: (totalDr - totalCr).abs(),
+        ),
+        ..._journals.map((j) => Card(
+              child: ListTile(
+                dense: true,
+                title: Text('${j['ref_no']} - ${j['source_doc']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text('${j['date']} | ${j['account_id']} - ${j['account_name']} | ${j['description']}'),
+                trailing: Text('Dr: ${j['debit']} | Cr: ${j['credit']}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+              ),
+            )),
+      ],
+    );
+  }
+    // 6. Statement of Profit or Loss (Income Statement)
+  Widget _buildIncomeStatementTab(String dateStr) {
     final revAccs = _coa.where((a) => a['account_type'] == 'Revenue' || a['account_type'] == 'Other Income').toList();
     final cogsAccs = _coa.where((a) => a['account_type'] == 'Cost of Sale').toList();
     final expAccs = _coa.where((a) => a['account_type'] == 'Expenses').toList();
@@ -202,36 +458,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     double grossProfit = totalRev - totalCogs;
     double businessProfitBeforeTax = grossProfit - totalExp;
-
-    // Category B: <=100k (2%), <=500k (3%), <=1M (5%), <=1.5M (7%), <=2M (9%)
-    // Category A: Business Profit Before Tax * 0.30
-    String category = (_company?['category'] ?? 'Category A').toString();
-    double profitTax = 0.0;
-    String taxNote = '';
-
-    if (category == 'Category B' && totalRev <= 2000000) {
-      double rate = 0.02;
-      if (totalRev <= 100000) {
-        rate = 0.02;
-      } else if (totalRev <= 500000) {
-        rate = 0.03;
-      } else if (totalRev <= 1000000) {
-        rate = 0.05;
-      } else if (totalRev <= 1500000) {
-        rate = 0.07;
-      } else {
-        rate = 0.09;
-      }
-      profitTax = totalRev * rate;
-      taxNote = 'Category B Tax (${(rate * 100).toInt()}% of Total Revenues)';
-    } else {
-      profitTax = businessProfitBeforeTax > 0 ? businessProfitBeforeTax * 0.30 : 0.0;
-      taxNote = 'Category A Tax (30% of Business Profit Before Tax)';
-    }
-
+    var taxCalc = _calculateProfitTax(totalRev, businessProfitBeforeTax);
+    double profitTax = taxCalc['tax'];
+    String taxNote = taxCalc['note'];
     double netProfitAfterTax = businessProfitBeforeTax - profitTax;
 
-    List<ReportExportLine> exportLines = [
+    List<ReportExportLine> lines = [
       ...revAccs.map((a) => ReportExportLine(label: 'Revenue: ${a['account_id']} - ${a['account_name']}', amount: _getAccountNetBalance(a))),
       ReportExportLine(label: 'TOTAL REVENUES', amount: totalRev, isBold: true),
       ...cogsAccs.map((a) => ReportExportLine(label: 'COGS: ${a['account_id']} - ${a['account_name']}', amount: _getAccountNetBalance(a))),
@@ -245,21 +477,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        _exportBar('STATEMENT OF PROFIT OR LOSS (INCOME STATEMENT)', 'Period Ending $dateStr', exportLines),
+        _exportBar('STATEMENT OF PROFIT OR LOSS (INCOME STATEMENT)', 'Period Ending $dateStr', lines),
+        _reportCard('Revenue & Other Income', revAccs.map((a) => _row('${a['account_id']} - ${a['account_name']}', _getAccountNetBalance(a))).toList(), footerLabel: 'Total Revenues', footerValue: totalRev),
+        _reportCard('Cost of Sales (COGS)', cogsAccs.map((a) => _row('${a['account_id']} - ${a['account_name']}', _getAccountNetBalance(a))).toList(), footerLabel: 'Gross Profit', footerValue: grossProfit),
         _reportCard(
-          'Revenue & Other Income',
-          revAccs.map((a) => _row('${a['account_id']} - ${a['account_name']}', _getAccountNetBalance(a))).toList(),
-          footerLabel: 'Total Revenues',
-          footerValue: totalRev,
-        ),
-        _reportCard(
-          'Cost of Sales (COGS)',
-          cogsAccs.map((a) => _row('${a['account_id']} - ${a['account_name']}', _getAccountNetBalance(a))).toList(),
-          footerLabel: 'Gross Profit',
-          footerValue: grossProfit,
-        ),
-        _reportCard(
-          'Operating Expenses & Tax Summary',
+          'Operating Expenses & Business Profit Tax',
           [
             ...expAccs.map((a) => _row('${a['account_id']} - ${a['account_name']}', _getAccountNetBalance(a))),
             const Divider(),
@@ -271,8 +493,55 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
       ],
     );
-    }
-    Widget _buildBalanceSheetTab(String dateStr) {
+  }
+
+  // 7. Retained Earnings Statement
+  Widget _buildRetainedEarningsTab(String dateStr) {
+    final reAccs = _coa.where((a) => a['account_type'] == 'Equity - Retained Earnings').toList();
+    final divAccs = _coa.where((a) => a['account_type'] == 'Equity - Gets Closed').toList();
+
+    double begRetained = reAccs.fold(0.0, (sum, a) => sum + ((a['beginning_balance'] as num?)?.toDouble() ?? 0.0));
+    double dividendsDrawings = divAccs.fold(0.0, (sum, a) => sum + _getAccountNetBalance(a).abs());
+
+    // Current Period Net Income After Tax
+    final revAccs = _coa.where((a) => a['account_type'] == 'Revenue' || a['account_type'] == 'Other Income').toList();
+    final cogsAccs = _coa.where((a) => a['account_type'] == 'Cost of Sale').toList();
+    final expAccs = _coa.where((a) => a['account_type'] == 'Expenses').toList();
+    double totalRev = revAccs.fold(0.0, (sum, a) => sum + _getAccountNetBalance(a));
+    double totalCogs = cogsAccs.fold(0.0, (sum, a) => sum + _getAccountNetBalance(a));
+    double totalExp = expAccs.fold(0.0, (sum, a) => sum + _getAccountNetBalance(a));
+    double profitBeforeTax = totalRev - totalCogs - totalExp;
+    double profitTax = _calculateProfitTax(totalRev, profitBeforeTax)['tax'];
+    double netIncomeAfterTax = profitBeforeTax - profitTax;
+
+    double endingRetained = begRetained + netIncomeAfterTax - dividendsDrawings;
+
+    List<ReportExportLine> lines = [
+      ReportExportLine(label: 'Beginning Retained Earnings', amount: begRetained),
+      ReportExportLine(label: 'Add: Net Income After Tax for the Period', amount: netIncomeAfterTax),
+      ReportExportLine(label: 'Less: Dividends / Owner Drawings', amount: dividendsDrawings),
+      ReportExportLine(label: 'ENDING RETAINED EARNINGS', amount: endingRetained, isBold: true),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _exportBar('STATEMENT OF RETAINED EARNINGS', 'Period Ending $dateStr', lines),
+        _reportCard(
+          'Retained Earnings Schedule',
+          [
+            _row('Beginning Retained Earnings Balance', begRetained),
+            _row('Add: Net Profit / (Loss) After Tax', netIncomeAfterTax),
+            _row('Less: Dividends / Drawings Declared', dividendsDrawings),
+          ],
+          footerLabel: 'Ending Retained Earnings',
+          footerValue: endingRetained,
+        ),
+      ],
+    );
+  }
+    // 8. Statement of Financial Position (IFRS Balance Sheet)
+  Widget _buildBalanceSheetTab(String dateStr) {
     final assetTypes = ['Fixed Asset', 'Accumulated Depreciation', 'Inventory', 'A/R', 'Other Current Assets', 'Cash'];
     final equityTypes = ['Equity - Doesn\'t Close', 'Equity - Gets Closed', 'Equity - Retained Earnings'];
     final liabTypes = ['Long Liabilities', 'A/P', 'Other Current Liabilities'];
@@ -295,7 +564,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     double totalLiab = liabilities.fold(0.0, (sum, a) => sum + _getAccountNetBalance(a));
     if (totalLiab == 0 && loanFromSetup > 0) totalLiab = loanFromSetup;
 
-    List<ReportExportLine> exportLines = [
+    List<ReportExportLine> lines = [
       ...assets.map((a) => ReportExportLine(label: 'Asset (${a['account_type']}): ${a['account_id']} - ${a['account_name']}', amount: _getAccountNetBalance(a))),
       ReportExportLine(label: 'TOTAL ASSETS', amount: totalAssets, isBold: true),
       ...equities.map((a) => ReportExportLine(label: 'Equity: ${a['account_id']} - ${a['account_name']}', amount: _getAccountNetBalance(a))),
@@ -306,7 +575,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        _exportBar('STATEMENT OF FINANCIAL POSITION (IFRS BALANCE SHEET)', 'As of $dateStr', exportLines),
+        _exportBar('STATEMENT OF FINANCIAL POSITION (IFRS BALANCE SHEET)', 'As of $dateStr', lines),
         _reportCard(
           'ASSETS (Non-Current to Current - IFRS Order)',
           assets.map((a) {
@@ -337,14 +606,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
       ],
     );
-    }
-    Widget _buildCashFlowTab(String dateStr) {
+  }
+
+  // 9. Statement of Cash Flows
+  Widget _buildCashFlowTab(String dateStr) {
     final cashAccs = _coa.where((a) => a['account_type'] == 'Cash').toList();
     double totalBegCash = cashAccs.fold(0.0, (sum, a) => sum + ((a['beginning_balance'] as num?)?.toDouble() ?? 0.0));
     double totalEndCash = cashAccs.fold(0.0, (sum, a) => sum + _getAccountNetBalance(a));
     double netCashChange = totalEndCash - totalBegCash;
 
-    List<ReportExportLine> exportLines = [
+    List<ReportExportLine> lines = [
       ReportExportLine(label: 'Beginning Cash & Bank Balances', amount: totalBegCash),
       ReportExportLine(label: 'Net Increase / (Decrease) in Cash', amount: netCashChange),
       ...cashAccs.map((a) => ReportExportLine(label: 'Cash Account: ${a['account_id']} - ${a['account_name']}', amount: _getAccountNetBalance(a))),
@@ -354,7 +625,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        _exportBar('STATEMENT OF CASH FLOWS (IFRS)', 'Period Ending $dateStr', exportLines),
+        _exportBar('STATEMENT OF CASH FLOWS (IFRS)', 'Period Ending $dateStr', lines),
         _reportCard(
           'Cash & Cash Equivalents Movement',
           [
@@ -370,6 +641,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
+  // 10. Statement of Changes in Equity
   Widget _buildEquityTab(String dateStr) {
     final equityTypes = ['Equity - Doesn\'t Close', 'Equity - Gets Closed', 'Equity - Retained Earnings'];
     final equities = _coa.where((a) => equityTypes.contains(a['account_type'])).toList();
@@ -377,7 +649,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     double begEquity = equities.fold(0.0, (sum, a) => sum + ((a['beginning_balance'] as num?)?.toDouble() ?? 0.0));
     double endEquity = equities.fold(0.0, (sum, a) => sum + _getAccountNetBalance(a));
 
-    List<ReportExportLine> exportLines = [
+    List<ReportExportLine> lines = [
       ReportExportLine(label: 'Opening Equity Balance', amount: begEquity),
       ...equities.map((a) => ReportExportLine(label: '${a['account_id']} - ${a['account_name']}', amount: _getAccountNetBalance(a))),
       ReportExportLine(label: 'CLOSING EQUITY BALANCE', amount: endEquity, isBold: true),
@@ -386,7 +658,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        _exportBar('STATEMENT OF CHANGES IN EQUITY (IFRS)', 'Period Ending $dateStr', exportLines),
+        _exportBar('STATEMENT OF CHANGES IN EQUITY (IFRS)', 'Period Ending $dateStr', lines),
         _reportCard(
           'Shareholders / Owners Equity Summary',
           [
@@ -400,98 +672,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ],
     );
   }
-    Widget _buildVatWhtTab(String dateStr) {
-    double taxableSales = 0.0;
-    double zeroRatedSales = 0.0;
-    double exemptSales = 0.0;
-    double outputVat = 0.0;
-    double whtReceivable = 0.0;
-
-    for (var s in _sales) {
-      double amt = (s['amount'] as num?)?.toDouble() ?? 0.0;
-      String vt = (s['vat_type'] ?? '').toString();
-      if (vt.contains('15%')) {
-        taxableSales += amt;
-      } else if (vt.contains('0%')) {
-        zeroRatedSales += amt;
-      } else {
-        exemptSales += amt;
-      }
-      outputVat += (s['vat_amount'] as num?)?.toDouble() ?? 0.0;
-      whtReceivable += (s['wht_amount'] as num?)?.toDouble() ?? 0.0;
-    }
-
-    double taxablePurchases = 0.0;
-    double inputVat = 0.0;
-    double whtPayable3 = 0.0;
-    double whtPayable30 = 0.0;
-
-    for (var p in _purchases) {
-      double amt = (p['amount'] as num?)?.toDouble() ?? 0.0;
-      double wht = (p['wht_amount'] as num?)?.toDouble() ?? 0.0;
-      String wt = (p['wht_type'] ?? '').toString();
-
-      taxablePurchases += amt;
-      inputVat += (p['vat_amount'] as num?)?.toDouble() ?? 0.0;
-      if (wt.startsWith('30%')) {
-        whtPayable30 += wht;
-      } else {
-        whtPayable3 += wht;
-      }
-    }
-
-    double netVatPayable = outputVat - inputVat;
-
-    List<ReportExportLine> exportLines = [
-      ReportExportLine(label: 'Standard 15% Taxable Sales', amount: taxableSales),
-      ReportExportLine(label: 'Zero-Rated Sales (0%)', amount: zeroRatedSales),
-      ReportExportLine(label: 'Exempt Sales', amount: exemptSales),
-      ReportExportLine(label: 'Total Output VAT (15%)', amount: outputVat, isBold: true),
-      ReportExportLine(label: 'Total Input VAT (15%)', amount: inputVat, isBold: true),
-      ReportExportLine(label: netVatPayable >= 0 ? 'NET VAT PAYABLE TO MOR' : 'NET VAT CREDIT CARRIED FORWARD', amount: netVatPayable.abs(), isBold: true),
-      ReportExportLine(label: '3% Withholding Tax Payable (TIN Provided)', amount: whtPayable3),
-      ReportExportLine(label: '30% Withholding Tax Payable (No TIN)', amount: whtPayable30),
-      ReportExportLine(label: '3% Withholding Tax Receivable (Deducted by Customers)', amount: whtReceivable),
-    ];
-
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        _exportBar('ETHIOPIAN VAT & WITHHOLDING TAX DECLARATION SUMMARY', 'As of $dateStr', exportLines),
-        _reportCard(
-          'Monthly Value Added Tax (VAT) Summary',
-          [
-            _row('Standard 15% Taxable Sales', taxableSales),
-            _row('Zero-Rated Sales (0% Export)', zeroRatedSales),
-            _row('VAT Exempt Sales', exemptSales),
-            const Divider(),
-            _row('Output VAT Collected (15%)', outputVat, isBold: true),
-            _row('Input VAT Paid on Purchases (15%)', inputVat),
-          ],
-          footerLabel: netVatPayable >= 0 ? 'Net VAT Payable to MoR' : 'Net VAT Credit',
-          footerValue: netVatPayable.abs(),
-        ),
-        _reportCard(
-          'Withholding Tax (WHT) Summary',
-          [
-            _row('3% WHT Payable (Vendors with TIN)', whtPayable3),
-            _row('30% WHT Payable (Vendors without TIN)', whtPayable30),
-            const Divider(),
-            _row('Total WHT Payable to MoR', whtPayable3 + whtPayable30, isBold: true),
-            _row('3% WHT Receivable (Credit from Customers)', whtReceivable),
-          ],
-        ),
-      ],
-    );
-    }
-    Widget _buildDepreciationTab(String dateStr) {
-    double totalCost = 0.0;
-    double totalAccum = 0.0;
-    double totalAnnualDep = 0.0;
-    double totalNbv = 0.0;
-
+    // 11. Ethiopian Tax Depreciation Schedule
+  Widget _buildDepreciationTab(String dateStr) {
+    double totalCost = 0.0, totalAccum = 0.0, totalAnnualDep = 0.0, totalNbv = 0.0;
     List<Widget> assetRows = [];
-    List<ReportExportLine> exportLines = [];
+    List<ReportExportLine> lines = [];
 
     for (var a in _assets) {
       double cost = (a['cost'] as num?)?.toDouble() ?? 0.0;
@@ -508,24 +693,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
       totalNbv += endingNbv;
 
       assetRows.add(_row('${a['asset_id']} - ${a['asset_name']} (${(rate * 100).toInt()}%) | NBV: ${endingNbv.toStringAsFixed(0)}', annualDep));
-      exportLines.add(ReportExportLine(
+      lines.add(ReportExportLine(
         label: '${a['asset_id']} - ${a['asset_name']} | Cost: $cost | BegAccum: $accum | AnnualDep: ${annualDep.toStringAsFixed(2)} | EndNBV',
         amount: endingNbv,
       ));
     }
 
-    exportLines.add(ReportExportLine(label: 'TOTAL ANNUAL TAX DEPRECIATION EXPENSE', amount: totalAnnualDep, isBold: true));
+    lines.add(ReportExportLine(label: 'TOTAL ANNUAL TAX DEPRECIATION EXPENSE', amount: totalAnnualDep, isBold: true));
 
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        _exportBar('ETHIOPIAN TAX DEPRECIATION SCHEDULE (PROCLAMATION 979/2016)', 'As of $dateStr', exportLines),
-        _reportCard(
-          'Annual Depreciation by Asset Pool',
-          assetRows,
-          footerLabel: 'Total Annual Depreciation Expense',
-          footerValue: totalAnnualDep,
-        ),
+        _exportBar('ETHIOPIAN TAX DEPRECIATION SCHEDULE (PROCLAMATION 979/2016)', 'As of $dateStr', lines),
+        _reportCard('Annual Depreciation by Asset Pool', assetRows, footerLabel: 'Total Annual Depreciation Expense', footerValue: totalAnnualDep),
         _reportCard(
           'Fixed & Intangible Assets Summary',
           [
@@ -538,12 +718,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
       ],
     );
-    }
-    Widget _buildTrialBalanceTab(String dateStr) {
-    double totalDr = 0.0;
-    double totalCr = 0.0;
+  }
+
+  // 12. Trial Balance
+  Widget _buildTrialBalanceTab(String dateStr) {
+    double totalDr = 0.0, totalCr = 0.0;
     List<Widget> tbRows = [];
-    List<ReportExportLine> exportLines = [];
+    List<ReportExportLine> lines = [];
 
     const normalDebitTypes = [
       'Fixed Asset',
@@ -560,8 +741,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       if (bal.abs() < 0.001) continue;
 
       bool isNormalDr = normalDebitTypes.contains(acc['account_type']);
-      double dr = 0.0;
-      double cr = 0.0;
+      double dr = 0.0, cr = 0.0;
 
       if (isNormalDr) {
         if (bal >= 0) {
@@ -581,18 +761,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
       totalCr += cr;
 
       tbRows.add(_row('${acc['account_id']} - ${acc['account_name']} (${dr > 0 ? 'Dr' : 'Cr'})', dr > 0 ? dr : cr));
-      exportLines.add(ReportExportLine(
+      lines.add(ReportExportLine(
         label: '${acc['account_id']} - ${acc['account_name']} | Dr: ${dr.toStringAsFixed(2)} | Cr: ${cr.toStringAsFixed(2)}',
         amount: dr > 0 ? dr : -cr,
       ));
     }
 
-    exportLines.add(ReportExportLine(label: 'TOTAL DEBIT = ${totalDr.toStringAsFixed(2)} | TOTAL CREDIT = ${totalCr.toStringAsFixed(2)}', amount: totalDr - totalCr, isBold: true));
+    lines.add(ReportExportLine(label: 'TOTAL DEBIT = ${totalDr.toStringAsFixed(2)} | TOTAL CREDIT = ${totalCr.toStringAsFixed(2)}', amount: totalDr - totalCr, isBold: true));
 
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        _exportBar('UNADJUSTED / ADJUSTED TRIAL BALANCE', 'As of $dateStr', exportLines),
+        _exportBar('UNADJUSTED / ADJUSTED TRIAL BALANCE', 'As of $dateStr', lines),
         _reportCard(
           'Trial Balance Accounts',
           tbRows,
@@ -602,9 +782,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ],
     );
   }
-
+    // 13. General Ledger Detail Report
   Widget _buildGeneralLedgerTab(String dateStr) {
-    List<ReportExportLine> exportLines = _journals
+    List<ReportExportLine> lines = _journals
         .map((j) => ReportExportLine(
               label: '${j['date']} | ${j['account_id']} - ${j['account_name']} | Ref:${j['ref_no']} | Dr:${j['debit']} Cr:${j['credit']}',
               amount: ((j['debit'] as num?)?.toDouble() ?? 0) > 0 ? (j['debit'] as num).toDouble() : -(j['credit'] as num).toDouble(),
@@ -614,7 +794,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        _exportBar('GENERAL LEDGER DETAIL REPORT', 'As of $dateStr', exportLines),
+        _exportBar('GENERAL LEDGER DETAIL REPORT', 'As of $dateStr', lines),
         if (_journals.isEmpty)
           const Padding(
             padding: EdgeInsets.all(24),
@@ -636,6 +816,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
             );
           }),
+      ],
+    );
+  }
+
+  // 14. Chart of Accounts Balances Summary
+  Widget _buildCoaSummaryTab(String dateStr) {
+    List<ReportExportLine> lines = _coa
+        .map((a) => ReportExportLine(
+              label: '${a['account_id']} - ${a['account_name']} [${a['account_type']}]',
+              amount: _getAccountNetBalance(a),
+            ))
+        .toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _exportBar('CHART OF ACCOUNTS BALANCES SUMMARY', 'As of $dateStr', lines),
+        _reportCard(
+          'All Active Accounts (${_coa.length} Accounts)',
+          _coa.map((a) => _row('${a['account_id']} - ${a['account_name']} (${a['account_type']})', _getAccountNetBalance(a))).toList(),
+        ),
       ],
     );
   }
