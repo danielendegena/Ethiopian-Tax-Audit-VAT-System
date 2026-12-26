@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'database_helper.dart';
-import 'export_service.dart';
 
 class MaintainScreen extends StatefulWidget {
   const MaintainScreen({super.key});
@@ -9,949 +9,1163 @@ class MaintainScreen extends StatefulWidget {
   State<MaintainScreen> createState() => _MaintainScreenState();
 }
 
-class _MaintainScreenState extends State<MaintainScreen> {
-  final DatabaseHelper _dbHelper = DatabaseHelper();
+class _MaintainScreenState extends State<MaintainScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  final DatabaseHelper dbHelper = DatabaseHelper.instance;
+  final NumberFormat fmt = NumberFormat('#,##0.00');
 
-  // 16ቱ መደበኛ የሂሳብ መደቦች (16 Standard Account Types - IFRS Reverse Liquidity Order)
-  final Map<String, int> _accountTypes = {
-    'Fixed Asset': 1,
-    'Accumulated Depreciation': 2,
-    'Inventory': 3,
-    'A/R': 4,
-    'Other Current Assets': 5,
-    'Cash': 6,
-    'Equity - Doesn\'t Close': 7,
-    'Equity - Gets Closed': 8,
-    'Equity - Retained Earnings': 9,
-    'Long Liabilities': 10,
-    'A/P': 11,
-    'Other Current Liabilities': 12,
-    'Revenue': 13,
-    'Other Income': 14,
-    'Cost of Sale': 15,
-    'Expenses': 16,
-  };
-
-  final Map<String, double> _ethiopianAssetPools = {
-    'Buildings & Structures (5% Pool)': 0.05,
-    'Intangible Assets (10% Straight-Line)': 0.10,
-    'Computers, Software & Data Storage (25% Pool)': 0.25,
-    'Other Business Assets (Vehicles, Machinery - 20% Pool)': 0.20,
-  };
-
-  Map<String, dynamic>? _company;
-  List<Map<String, dynamic>> _coa = [];
-  List<Map<String, dynamic>> _customers = [];
-  List<Map<String, dynamic>> _vendors = [];
-  List<Map<String, dynamic>> _inventory = [];
-  List<Map<String, dynamic>> _assets = [];
-  List<Map<String, dynamic>> _employees = [];
-  bool _isLoading = true;
+  List<Map<String, dynamic>> accounts = [];
+  List<Map<String, dynamic>> customers = [];
+  List<Map<String, dynamic>> vendors = [];
+  List<Map<String, dynamic>> items = [];
+  List<Map<String, dynamic>> employees = [];
+  List<Map<String, dynamic>> assets = [];
 
   @override
   void initState() {
     super.initState();
-    _loadAllMasterData();
+    _tabController = TabController(length: 6, vsync: this);
+    _loadAll();
   }
 
-  Future<void> _loadAllMasterData() async {
-    setState(() => _isLoading = true);
-    final db = await _dbHelper.database;
-    int compId = DatabaseHelper.currentCompanyId;
-
-    final compRows = await db.query('company', where: 'id = ?', whereArgs: [compId], limit: 1);
-    _company = compRows.isNotEmpty ? compRows.first : null;
-
-    _coa = await db.query('chart_of_accounts', where: 'company_id = ?', whereArgs: [compId], orderBy: 'liquidity_rank ASC, account_id ASC');
-    _customers = await db.query('customers', where: 'company_id = ?', whereArgs: [compId], orderBy: 'customer_id ASC');
-    _vendors = await db.query('vendors', where: 'company_id = ?', whereArgs: [compId], orderBy: 'vendor_id ASC');
-    _inventory = await db.query('inventory', where: 'company_id = ?', whereArgs: [compId], orderBy: 'item_id ASC');
-    _assets = await db.query('fixed_assets', where: 'company_id = ?', whereArgs: [compId], orderBy: 'asset_id ASC');
-    _employees = await db.query('employees', where: 'company_id = ?', whereArgs: [compId], orderBy: 'emp_id ASC');
-
-    setState(() => _isLoading = false);
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
   }
-    Widget _exportBar(String title, List<ReportExportLine> lines) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: () {
-                ExportService.exportAndPrintPdf(
-                  company: _company,
-                  reportTitle: title,
-                  periodLabel: 'Master Records Setup',
-                  lines: lines,
-                );
-              },
-              icon: const Icon(Icons.print, size: 16, color: Colors.red),
-              label: const Text('Print / PDF', style: TextStyle(fontSize: 12)),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: () {
-                ExportService.exportToExcel(
-                  company: _company,
-                  reportTitle: title,
-                  periodLabel: 'Master Records Setup',
-                  lines: lines,
-                );
-              },
-              icon: const Icon(Icons.table_view, size: 16, color: Colors.green),
-              label: const Text('Export Excel', style: TextStyle(fontSize: 12)),
-            ),
-          ),
-        ],
-      ),
-    );
+
+  Future<void> _loadAll() async {
+    final db = await dbHelper.database;
+    final accRes = await dbHelper.getChartOfAccounts();
+    final custRes = await db.query('parties', where: "type = 'Customer'", orderBy: 'id DESC');
+    final vendRes = await db.query('parties', where: "type = 'Vendor'", orderBy: 'id DESC');
+    final itemRes = await db.query('inventory', orderBy: 'id DESC');
+    final empRes = await db.query('employees', orderBy: 'id DESC');
+    final assetRes = await db.query('fixed_assets', orderBy: 'id DESC');
+
+    if (!mounted) return;
+    setState(() {
+      accounts = accRes;
+      customers = custRes;
+      vendors = vendRes;
+      items = itemRes;
+      employees = empRes;
+      assets = assetRes;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 6,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Maintain Master Records'),
-          backgroundColor: const Color(0xFF004D40),
-          foregroundColor: Colors.white,
-          bottom: const TabBar(
-            isScrollable: true,
-            labelColor: Colors.white,
-            unselectedLabelColor: Colors.white70,
-            indicatorColor: Colors.amber,
-            tabs: [
-              Tab(text: '1. Chart of Accounts (16 Types)'),
-              Tab(text: '2. Customers'),
-              Tab(text: '3. Vendors'),
-              Tab(text: '4. Inventory Items'),
-              Tab(text: '5. Fixed Assets'),
-              Tab(text: '6. Employees'),
-            ],
-          ),
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Maintain Records & Chart of Accounts'),
+        bottom: TabBar(
+          controller: _tabController,
+          isScrollable: true,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white70,
+          indicatorColor: Colors.amber,
+          tabs: const [
+            Tab(icon: Icon(Icons.account_tree), text: 'Chart of Accounts'),
+            Tab(icon: Icon(Icons.people), text: 'Customers'),
+            Tab(icon: Icon(Icons.store), text: 'Vendors'),
+            Tab(icon: Icon(Icons.inventory_2), text: 'Inventory'),
+            Tab(icon: Icon(Icons.badge), text: 'Employees'),
+            Tab(icon: Icon(Icons.business), text: 'Fixed Assets'),
+          ],
         ),
-        body: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : TabBarView(
-                children: [
-                  _buildChartOfAccountsTab(),
-                  _buildCustomersTab(),
-                  _buildVendorsTab(),
-                  _buildInventoryTab(),
-                  _buildFixedAssetsTab(),
-                  _buildEmployeesTab(),
-                ],
-              ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          _buildAccountsTab(),
+          _buildPartiesTab('Customer'),
+          _buildPartiesTab('Vendor'),
+          _buildInventoryTab(),
+          _buildEmployeesTab(),
+          _buildAssetsTab(),
+        ],
       ),
     );
   }
-    Widget _buildChartOfAccountsTab() {
-    final idCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final begCtrl = TextEditingController(text: '0');
-    String selectedType = _accountTypes.keys.first;
-
-    return StatefulBuilder(
-      builder: (context, setTabState) {
-        return ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            _exportBar(
-              'CHART OF ACCOUNTS (16 STANDARD ACCOUNT TYPES)',
-              _coa
-                  .map((a) => ReportExportLine(
-                        label: '${a['account_id']} - ${a['account_name']} [${a['account_type']}]',
-                        amount: (a['beginning_balance'] as num?)?.toDouble() ?? 0.0,
-                      ))
-                  .toList(),
-            ),
-            Card(
-              elevation: 3,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Maintain Chart of Accounts (16 Standard Account Types)',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF004D40)),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        SizedBox(
-                          width: 115,
-                          child: TextField(
-                            controller: idCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Account ID *',
-                              hintText: '1110',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: nameCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Account Description *',
-                              hintText: 'CBE Main Current Account',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
-                      value: selectedType,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Account Type (16 Types - IFRS Balance Sheet Order) *',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                      items: _accountTypes.keys
-                          .map((t) => DropdownMenuItem(value: t, child: Text(t, style: const TextStyle(fontSize: 13))))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) setTabState(() => selectedType = v);
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: begCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Beginning Balance (ETB)',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF004D40),
-                            foregroundColor: Colors.white,
-                          ),
-                          onPressed: () async {
-                            if (idCtrl.text.trim().isEmpty || nameCtrl.text.trim().isEmpty) return;
-                            final db = await _dbHelper.database;
-                            await db.insert('chart_of_accounts', {
-                              'company_id': DatabaseHelper.currentCompanyId,
-                              'account_id': idCtrl.text.trim(),
-                              'account_name': nameCtrl.text.trim(),
-                              'account_type': selectedType,
-                              'liquidity_rank': _accountTypes[selectedType] ?? 10,
-                              'beginning_balance': double.tryParse(begCtrl.text) ?? 0.0,
-                            });
-                            idCtrl.clear();
-                            nameCtrl.clear();
-                            begCtrl.text = '0';
-                            await _loadAllMasterData();
-                          },
-                          icon: const Icon(Icons.save),
-                          label: const Text('Save Account'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (_coa.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  'ምንም የተመዘገበ Account የለም። እባክዎ ከላይ ካሉት 16 Account Types ውስጥ እየመረጡ የራስዎን Accounts ያስገቡ።',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey),
-                ),
-              ),
-            ..._coa.map((acc) => Card(
-                  child: ListTile(
-                    dense: true,
-                    leading: CircleAvatar(
-                      radius: 16,
-                      backgroundColor: Colors.teal.shade100,
-                      child: Text(
-                        '${acc['liquidity_rank']}',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    title: Text('${acc['account_id']} - ${acc['account_name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text('${acc['account_type']} | Beg: ${(acc['beginning_balance'] as num).toStringAsFixed(2)} ETB'),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
-                      onPressed: () async {
-                        final db = await _dbHelper.database;
-                        await db.delete('chart_of_accounts', where: 'id = ?', whereArgs: [acc['id']]);
-                        await _loadAllMasterData();
-                      },
-                    ),
-                  ),
-                )),
-          ],
-        );
-      },
-    );
-    }
-    Widget _buildCustomersTab() {
-    final idCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final tinCtrl = TextEditingController();
-    final vatCtrl = TextEditingController();
-    final addrCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    final emailCtrl = TextEditingController();
-    final begCtrl = TextEditingController(text: '0');
-
-    return ListView(
-      padding: const EdgeInsets.all(12),
+    // ===========================================================================
+  // TAB 1: ACCOUNTANT-CONTROLLED CHART OF ACCOUNTS
+  // ===========================================================================
+  Widget _buildAccountsTab() {
+    return Column(
       children: [
-        _exportBar(
-          'CUSTOMERS MASTER LIST',
-          _customers
-              .map((c) => ReportExportLine(
-                    label: '${c['customer_id']} - ${c['name']} (TIN: ${c['tin_no']}, Tel: ${c['phone_no']})',
-                    amount: (c['beginning_balance'] as num?)?.toDouble() ?? 0.0,
-                  ))
-              .toList(),
-        ),
-        Card(
-          elevation: 3,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Maintain Customers (የደንበኞች መመዝገቢያ)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.teal)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    SizedBox(width: 110, child: TextField(controller: idCtrl, decoration: const InputDecoration(labelText: 'Customer ID *', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Customer Name *', border: OutlineInputBorder(), isDense: true))),
-                  ],
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _showAddAccountDialog,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Register Account (ID No. & Account Name)'),
                 ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: tinCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Customer TIN No *', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: vatCtrl, decoration: const InputDecoration(labelText: 'VAT Reg No', border: OutlineInputBorder(), isDense: true))),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'Address (ከተማ / ክፍለ ከተማ / ወረዳ)', border: OutlineInputBorder(), isDense: true)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone No', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: emailCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email', border: OutlineInputBorder(), isDense: true))),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: begCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Beginning A/R Balance', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.teal.shade700, foregroundColor: Colors.white),
-                      onPressed: () async {
-                        if (idCtrl.text.trim().isEmpty || nameCtrl.text.trim().isEmpty) return;
-                        final db = await _dbHelper.database;
-                        await db.insert('customers', {
-                          'company_id': DatabaseHelper.currentCompanyId,
-                          'customer_id': idCtrl.text.trim(),
-                          'name': nameCtrl.text.trim(),
-                          'tin_no': tinCtrl.text.trim(),
-                          'vat_reg_no': vatCtrl.text.trim(),
-                          'address': addrCtrl.text.trim(),
-                          'phone_no': phoneCtrl.text.trim(),
-                          'email': emailCtrl.text.trim(),
-                          'beginning_balance': double.tryParse(begCtrl.text) ?? 0.0,
-                        });
-                        idCtrl.clear();
-                        nameCtrl.clear();
-                        tinCtrl.clear();
-                        vatCtrl.clear();
-                        addrCtrl.clear();
-                        phoneCtrl.clear();
-                        emailCtrl.clear();
-                        begCtrl.text = '0';
-                        await _loadAllMasterData();
-                      },
-                      icon: const Icon(Icons.person_add),
-                      label: const Text('Save Customer'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 8),
-        ..._customers.map((c) => Card(
-              child: ListTile(
-                dense: true,
-                title: Text('${c['customer_id']} - ${c['name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('TIN: ${c['tin_no']} | VAT: ${c['vat_reg_no']} | Tel: ${c['phone_no']}\nAddr: ${c['address']} | Beg: ${c['beginning_balance']} ETB'),
-                trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
-                  onPressed: () async {
-                    final db = await _dbHelper.database;
-                    await db.delete('customers', where: 'id = ?', whereArgs: [c['id']]);
-                    await _loadAllMasterData();
-                  },
-                ),
-              ),
-            )),
-      ],
-    );
-    }
-    Widget _buildVendorsTab() {
-    final idCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final tinCtrl = TextEditingController();
-    final vatCtrl = TextEditingController();
-    final addrCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    final emailCtrl = TextEditingController();
-    final begCtrl = TextEditingController(text: '0');
-
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        _exportBar(
-          'VENDORS MASTER LIST',
-          _vendors
-              .map((v) => ReportExportLine(
-                    label: '${v['vendor_id']} - ${v['name']} (TIN: ${v['tin_no']}, Tel: ${v['phone_no']})',
-                    amount: (v['beginning_balance'] as num?)?.toDouble() ?? 0.0,
-                  ))
-              .toList(),
-        ),
-        Card(
-          elevation: 3,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Maintain Vendors (የአቅራቢዎች መመዝገቢያ)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    SizedBox(width: 110, child: TextField(controller: idCtrl, decoration: const InputDecoration(labelText: 'Vendor ID *', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Vendor Name *', border: OutlineInputBorder(), isDense: true))),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: tinCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Vendor TIN No *', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: vatCtrl, decoration: const InputDecoration(labelText: 'VAT Reg No', border: OutlineInputBorder(), isDense: true))),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'Address (ከተማ / ክፍለ ከተማ / ወረዳ)', border: OutlineInputBorder(), isDense: true)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone No', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: emailCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email', border: OutlineInputBorder(), isDense: true))),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: begCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Beginning A/P Balance', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo.shade700, foregroundColor: Colors.white),
-                      onPressed: () async {
-                        if (idCtrl.text.trim().isEmpty || nameCtrl.text.trim().isEmpty) return;
-                        final db = await _dbHelper.database;
-                        await db.insert('vendors', {
-                          'company_id': DatabaseHelper.currentCompanyId,
-                          'vendor_id': idCtrl.text.trim(),
-                          'name': nameCtrl.text.trim(),
-                          'tin_no': tinCtrl.text.trim(),
-                          'vat_reg_no': vatCtrl.text.trim(),
-                          'address': addrCtrl.text.trim(),
-                          'phone_no': phoneCtrl.text.trim(),
-                          'email': emailCtrl.text.trim(),
-                          'beginning_balance': double.tryParse(begCtrl.text) ?? 0.0,
-                        });
-                        idCtrl.clear();
-                        nameCtrl.clear();
-                        tinCtrl.clear();
-                        vatCtrl.clear();
-                        addrCtrl.clear();
-                        phoneCtrl.clear();
-                        emailCtrl.clear();
-                        begCtrl.text = '0';
-                        await _loadAllMasterData();
-                      },
-                      icon: const Icon(Icons.store),
-                      label: const Text('Save Vendor'),
+        Expanded(
+          child: accounts.isEmpty
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'No accounts registered yet.\nTap "Register Account" to enter your Account ID No. and Account Name.',
+                      textAlign: TextAlign.center,
                     ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        ..._vendors.map((v) => Card(
-              child: ListTile(
-                dense: true,
-                title: Text('${v['vendor_id']} - ${v['name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('TIN: ${v['tin_no']} | VAT: ${v['vat_reg_no']} | Tel: ${v['phone_no']}\nAddr: ${v['address']} | Beg: ${v['beginning_balance']} ETB'),
-                trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
-                  onPressed: () async {
-                    final db = await _dbHelper.database;
-                    await db.delete('vendors', where: 'id = ?', whereArgs: [v['id']]);
-                    await _loadAllMasterData();
-                  },
-                ),
-              ),
-            )),
-      ],
-    );
-    }
-    Widget _buildInventoryTab() {
-    final idCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    final unitCtrl = TextEditingController(text: 'Pcs');
-    final costCtrl = TextEditingController(text: '0');
-    final priceCtrl = TextEditingController(text: '0');
-    final qtyCtrl = TextEditingController(text: '0');
-    String vatStatus = '15% Taxable';
-
-    return StatefulBuilder(
-      builder: (context, setTabState) {
-        return ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            _exportBar(
-              'INVENTORY ITEMS MASTER LIST',
-              _inventory
-                  .map((i) => ReportExportLine(
-                        label: '${i['item_id']} - ${i['description']} (Qty: ${i['qty_on_hand']} ${i['unit']}, Cost: ${i['unit_cost']}, Price: ${i['sales_price']})',
-                        amount: ((i['qty_on_hand'] as num?)?.toDouble() ?? 0.0) * ((i['unit_cost'] as num?)?.toDouble() ?? 0.0),
-                      ))
-                  .toList(),
-            ),
-            Card(
-              elevation: 3,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Maintain Inventory Items (የእቃዎች መመዝገቢያ)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.brown)),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        SizedBox(width: 110, child: TextField(controller: idCtrl, decoration: const InputDecoration(labelText: 'Item ID *', border: OutlineInputBorder(), isDense: true))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Item Description *', border: OutlineInputBorder(), isDense: true))),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: TextField(controller: unitCtrl, decoration: const InputDecoration(labelText: 'Unit (Pcs/Kg/Ltr)', border: OutlineInputBorder(), isDense: true))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: qtyCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Qty on Hand', border: OutlineInputBorder(), isDense: true))),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: TextField(controller: costCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Unit Cost (ETB)', border: OutlineInputBorder(), isDense: true))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Sales Price (ETB)', border: OutlineInputBorder(), isDense: true))),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: vatStatus,
-                            decoration: const InputDecoration(labelText: 'VAT Tax Status', border: OutlineInputBorder(), isDense: true),
-                            items: ['15% Taxable', '0% Zero-Rated', 'VAT Exempt'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-                            onChanged: (v) {
-                              if (v != null) setTabState(() => vatStatus = v);
-                            },
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: accounts.length,
+                  itemBuilder: (context, index) {
+                    final a = accounts[index];
+                    final bal = (a['balance'] as num?)?.toDouble() ?? 0.0;
+                    return Card(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: const Color(0xFF17365D),
+                          child: Text(
+                            a['account_id'].toString(),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(backgroundColor: Colors.brown.shade700, foregroundColor: Colors.white),
-                          onPressed: () async {
-                            if (idCtrl.text.trim().isEmpty || descCtrl.text.trim().isEmpty) return;
-                            final db = await _dbHelper.database;
-                            await db.insert('inventory', {
-                              'company_id': DatabaseHelper.currentCompanyId,
-                              'item_id': idCtrl.text.trim(),
-                              'description': descCtrl.text.trim(),
-                              'unit': unitCtrl.text.trim(),
-                              'unit_cost': double.tryParse(costCtrl.text) ?? 0.0,
-                              'sales_price': double.tryParse(priceCtrl.text) ?? 0.0,
-                              'qty_on_hand': double.tryParse(qtyCtrl.text) ?? 0.0,
-                              'vat_status': vatStatus,
-                            });
-                            idCtrl.clear();
-                            descCtrl.clear();
-                            costCtrl.text = '0';
-                            priceCtrl.text = '0';
-                            qtyCtrl.text = '0';
-                            await _loadAllMasterData();
-                          },
-                          icon: const Icon(Icons.inventory_2),
-                          label: const Text('Save Item'),
+                        title: Text(
+                          '${a['account_id']} - ${a['account_name']}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                      ],
-                    ),
-                  ],
+                        subtitle: Text(
+                          'Type: ${a['type']} | Liquidity Order: ${a['liquidity_order'] ?? 50} | Opening: ${fmt.format(bal)} ETB',
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          onPressed: () async {
+                            await dbHelper.deleteChartAccount(a['id'] as int);
+                            _loadAll();
+                          },
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            ..._inventory.map((i) => Card(
-                  child: ListTile(
-                    dense: true,
-                    title: Text('${i['item_id']} - ${i['description']} (${i['unit']})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text('Cost: ${i['unit_cost']} ETB | Price: ${i['sales_price']} ETB | Qty: ${i['qty_on_hand']} | ${i['vat_status']}'),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
-                      onPressed: () async {
-                        final db = await _dbHelper.database;
-                        await db.delete('inventory', where: 'id = ?', whereArgs: [i['id']]);
-                        await _loadAllMasterData();
-                      },
-                    ),
-                  ),
-                )),
-          ],
-        );
-      },
-    );
-    }
-    Widget _buildFixedAssetsTab() {
-    final idCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final costCtrl = TextEditingController();
-    final accumCtrl = TextEditingController(text: '0');
-    String selectedPool = _ethiopianAssetPools.keys.first;
-    DateTime acqDate = DateTime.now();
-
-    return StatefulBuilder(
-      builder: (context, setTabState) {
-        String dateStr = '${acqDate.year}-${acqDate.month.toString().padLeft(2, '0')}-${acqDate.day.toString().padLeft(2, '0')}';
-
-        return ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            _exportBar(
-              'FIXED & INTANGIBLE ASSETS REGISTER',
-              _assets
-                  .map((a) => ReportExportLine(
-                        label: '${a['asset_id']} - ${a['asset_name']} [${a['pool_category']}]',
-                        amount: (a['cost'] as num?)?.toDouble() ?? 0.0,
-                      ))
-                  .toList(),
-            ),
-            Card(
-              elevation: 3,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Maintain Fixed & Intangible Assets (Ethiopian Tax Pools)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blueGrey)),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        SizedBox(width: 110, child: TextField(controller: idCtrl, decoration: const InputDecoration(labelText: 'Asset ID *', border: OutlineInputBorder(), isDense: true))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Asset Name / Description *', border: OutlineInputBorder(), isDense: true))),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<String>(
-                      value: selectedPool,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Ethiopian Tax Depreciation Pool', border: OutlineInputBorder(), isDense: true),
-                      items: _ethiopianAssetPools.keys.map((p) => DropdownMenuItem(value: p, child: Text(p, style: const TextStyle(fontSize: 12.5)))).toList(),
-                      onChanged: (v) {
-                        if (v != null) setTabState(() => selectedPool = v);
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: TextField(controller: costCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Acquisition Cost (ETB) *', border: OutlineInputBorder(), isDense: true))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: accumCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Accumulated Dep. (ETB)', border: OutlineInputBorder(), isDense: true))),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: Text('Purchase Date: $dateStr', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600))),
-                        TextButton.icon(
-                          onPressed: () async {
-                            final picked = await showDatePicker(context: context, initialDate: acqDate, firstDate: DateTime(2000), lastDate: DateTime(2035));
-                            if (picked != null) setTabState(() => acqDate = picked);
-                          },
-                          icon: const Icon(Icons.calendar_today, size: 15),
-                          label: const Text('Pick Date'),
-                        ),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(backgroundColor: Colors.blueGrey.shade800, foregroundColor: Colors.white),
-                          onPressed: () async {
-                            if (idCtrl.text.trim().isEmpty || nameCtrl.text.trim().isEmpty) return;
-                            final db = await _dbHelper.database;
-                            await db.insert('fixed_assets', {
-                              'company_id': DatabaseHelper.currentCompanyId,
-                              'asset_id': idCtrl.text.trim(),
-                              'asset_name': nameCtrl.text.trim(),
-                              'pool_category': selectedPool,
-                              'depreciation_rate': _ethiopianAssetPools[selectedPool] ?? 0.20,
-                              'acquisition_date': dateStr,
-                              'cost': double.tryParse(costCtrl.text) ?? 0.0,
-                              'accumulated_dep': double.tryParse(accumCtrl.text) ?? 0.0,
-                            });
-                            idCtrl.clear();
-                            nameCtrl.clear();
-                            costCtrl.clear();
-                            accumCtrl.text = '0';
-                            await _loadAllMasterData();
-                          },
-                          icon: const Icon(Icons.save),
-                          label: const Text('Save Asset'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            ..._assets.map((a) => Card(
-                  child: ListTile(
-                    dense: true,
-                    title: Text('${a['asset_id']} - ${a['asset_name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text('${a['pool_category']}\nCost: ${a['cost']} ETB | Accum Dep: ${a['accumulated_dep']} ETB | Date: ${a['acquisition_date']}'),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
-                      onPressed: () async {
-                        final db = await _dbHelper.database;
-                        await db.delete('fixed_assets', where: 'id = ?', whereArgs: [a['id']]);
-                        await _loadAllMasterData();
-                      },
-                    ),
-                  ),
-                )),
-          ],
-        );
-      },
+        ),
+      ],
     );
   }
-    Widget _buildEmployeesTab() {
+
+  void _showAddAccountDialog() {
     final idCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final balCtrl = TextEditingController(text: '0.00');
+    final liqCtrl = TextEditingController(text: '10');
+    String type = 'Non-Current Asset';
+
+    final accountTypes = [
+      'Non-Current Asset',
+      'Current Asset',
+      'Equity',
+      'Non-Current Liability',
+      'Current Liability',
+      'Revenue',
+      'COGS',
+      'Expense',
+      'Drawings',
+    ];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Register Chart of Account'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: idCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Account ID No. (e.g., 1010, 1500, 4010)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Account Name',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: type,
+                  decoration: const InputDecoration(
+                    labelText: 'Account Classification',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: accountTypes
+                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      setDialogState(() {
+                        type = v;
+                        if (v == 'Non-Current Asset' || v == 'Non-Current Liability') {
+                          liqCtrl.text = '10';
+                        } else if (v == 'Current Asset' || v == 'Current Liability') {
+                          liqCtrl.text = '50';
+                        } else {
+                          liqCtrl.text = '30';
+                        }
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: liqCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Liquidity Order (1 = Less Liquid, 100 = Higher Liquid)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: balCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Beginning Balance (ETB)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (idCtrl.text.trim().isEmpty || nameCtrl.text.trim().isEmpty) return;
+                await dbHelper.saveChartAccount(
+                  accountId: idCtrl.text.trim(),
+                  accountName: nameCtrl.text.trim(),
+                  type: type,
+                  liquidityOrder: int.tryParse(liqCtrl.text) ?? 50,
+                  openingBalance: double.tryParse(balCtrl.text) ?? 0.0,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                _loadAll();
+              },
+              child: const Text('Save Account'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+    // ===========================================================================
+  // TAB 2 & 3: CUSTOMERS & VENDORS (3% VS 30% WHT LICENSE FLAG)
+  // ===========================================================================
+  Widget _buildPartiesTab(String partyType) {
+    final list = partyType == 'Customer' ? customers : vendors;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: () => _showAddPartyDialog(partyType),
+                  icon: const Icon(Icons.person_add),
+                  label: Text('Add New $partyType'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: list.isEmpty
+              ? Center(child: Text('No ${partyType.toLowerCase()}s registered yet.'))
+              : ListView.builder(
+                  itemCount: list.length,
+                  itemBuilder: (context, index) {
+                    final p = list[index];
+                    final hasLic = (p['has_license'] ?? 1) == 1;
+                    return Card(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: partyType == 'Customer' ? Colors.teal : Colors.indigo,
+                          child: Text(
+                            p['name'].toString().substring(0, 1).toUpperCase(),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
+                        title: Text(
+                          '${p['party_code'] ?? ''} ${p['name']}'.trim(),
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(
+                          partyType == 'Vendor'
+                              ? 'TIN: ${p['tin'] ?? 'N/A'} | ${hasLic ? 'Valid License (3% WHT)' : 'No License/TIN (30% WHT)'}'
+                              : 'TIN: ${p['tin'] ?? 'N/A'} | Phone: ${p['phone'] ?? ''} | Limit: ${fmt.format((p['credit_limit'] as num?)?.toDouble() ?? 0.0)}',
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          onPressed: () async {
+                            final db = await dbHelper.database;
+                            await db.delete('parties', where: 'id = ?', whereArgs: [p['id']]);
+                            _loadAll();
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  void _showAddPartyDialog(String partyType) {
+    final codeCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final tinCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final addrCtrl = TextEditingController();
+    final limitCtrl = TextEditingController(text: '0');
+    bool hasLicense = true;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Add $partyType'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: codeCtrl,
+                  decoration: InputDecoration(
+                    labelText: '$partyType ID / Code',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: InputDecoration(
+                    labelText: '$partyType Name',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: tinCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'TIN Number (10 Digits)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: phoneCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone Number',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: addrCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Address / City',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (partyType == 'Customer') ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: limitCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Credit Limit (ETB)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+                if (partyType == 'Vendor')
+                  SwitchListTile(
+                    title: const Text('Valid Trade License & TIN'),
+                    subtitle: Text(
+                      hasLicense
+                          ? '3% Withholding Tax applies'
+                          : '30% Withholding Tax applies',
+                    ),
+                    value: hasLicense,
+                    onChanged: (v) => setDialogState(() => hasLicense = v),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                final db = await dbHelper.database;
+                await db.insert('parties', {
+                  'type': partyType,
+                  'party_code': codeCtrl.text.trim(),
+                  'name': nameCtrl.text.trim(),
+                  'tin': tinCtrl.text.trim(),
+                  'phone': phoneCtrl.text.trim(),
+                  'address': addrCtrl.text.trim(),
+                  'credit_limit': double.tryParse(limitCtrl.text) ?? 0.0,
+                  'has_license': hasLicense ? 1 : 0,
+                  'balance': 0.0,
+                });
+                if (ctx.mounted) Navigator.pop(ctx);
+                _loadAll();
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // TAB 4: INVENTORY & SERVICES (MEASUREMENTS DROPDOWN & SAVE FIX)
+  // ===========================================================================
+  Widget _buildInventoryTab() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _showAddItemDialog,
+                  icon: const Icon(Icons.add_box),
+                  label: const Text('Add Inventory Item / Service'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: items.isEmpty
+              ? const Center(child: Text('No inventory items registered yet.'))
+              : ListView.builder(
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return Card(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: ListTile(
+                        leading: const CircleAvatar(
+                          backgroundColor: Color(0xFF087E6B),
+                          child: Icon(Icons.inventory_2, color: Colors.white, size: 18),
+                        ),
+                        title: Text(
+                          '${item['item_code'] ?? ''} - ${item['item_name']}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(
+                          'On Hand: ${item['quantity_on_hand']} ${item['unit']} | Cost: ${fmt.format((item['unit_cost'] as num?)?.toDouble() ?? 0.0)} | Price: ${fmt.format((item['selling_price'] as num?)?.toDouble() ?? 0.0)} | VAT: ${item['vat_type']}',
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          onPressed: () async {
+                            final db = await dbHelper.database;
+                            await db.delete('inventory', where: 'id = ?', whereArgs: [item['id']]);
+                            _loadAll();
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  void _showAddItemDialog() {
+    final codeCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final qtyCtrl = TextEditingController(text: '0');
+    final costCtrl = TextEditingController(text: '0');
+    final priceCtrl = TextEditingController(text: '0');
+    final salesAccCtrl = TextEditingController();
+    final invAccCtrl = TextEditingController();
+    final cogsAccCtrl = TextEditingController();
+        String selectedMeasurement = 'PCs';
+    String vatType = '15% Standard';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Add Inventory Item / Service'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: codeCtrl,
+                  decoration: const InputDecoration(labelText: 'Item Code / SKU', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Item / Service Name', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: selectedMeasurement,
+                        decoration: const InputDecoration(
+                          labelText: 'Measurements',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 'Unit', child: Text('Unit')),
+                          DropdownMenuItem(value: 'PCs', child: Text('PCs')),
+                          DropdownMenuItem(value: 'Kg', child: Text('Kg')),
+                          DropdownMenuItem(value: 'Ltr', child: Text('Ltr')),
+                          DropdownMenuItem(value: 'Package', child: Text('Package')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setDialogState(() => selectedMeasurement = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: qtyCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Opening Qty', border: OutlineInputBorder()),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: costCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Unit Cost (ETB)', border: OutlineInputBorder()),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: priceCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Selling Price', border: OutlineInputBorder()),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: vatType,
+                  decoration: const InputDecoration(labelText: 'VAT Category', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: '15% Standard', child: Text('15% Standard')),
+                    DropdownMenuItem(value: '0% Zero-Rated', child: Text('0% Zero-Rated')),
+                    DropdownMenuItem(value: 'Exempt', child: Text('Exempt')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => vatType = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: salesAccCtrl,
+                  decoration: const InputDecoration(labelText: 'GL Sales Account ID (Optional)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: invAccCtrl,
+                  decoration: const InputDecoration(labelText: 'GL Inventory Account ID (Optional)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: cogsAccCtrl,
+                  decoration: const InputDecoration(labelText: 'GL COGS Account ID (Optional)', border: OutlineInputBorder()),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Please enter Item / Service Name.')),
+                  );
+                  return;
+                }
+                await dbHelper.saveInventoryItem({
+                  'item_code': codeCtrl.text.trim(),
+                  'item_name': nameCtrl.text.trim(),
+                  'unit': selectedMeasurement,
+                  'quantity_on_hand': double.tryParse(qtyCtrl.text) ?? 0.0,
+                  'unit_cost': double.tryParse(costCtrl.text) ?? 0.0,
+                  'selling_price': double.tryParse(priceCtrl.text) ?? 0.0,
+                  'vat_type': vatType,
+                  'sales_account_id': salesAccCtrl.text.trim(),
+                  'inventory_account_id': invAccCtrl.text.trim(),
+                  'cogs_account_id': cogsAccCtrl.text.trim(),
+                });
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _loadAll();
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Inventory Item Saved Successfully!')),
+                );
+              },
+              child: const Text('Save Item'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+    // ===========================================================================
+  // TAB 5: EMPLOYEES (HIRING DATE & EMERGENCY CONTACT)
+  // ===========================================================================
+  Widget _buildEmployeesTab() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _showAddEmployeeDialog,
+                  icon: const Icon(Icons.person_add_alt_1),
+                  label: const Text('Add Employee'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: employees.isEmpty
+              ? const Center(child: Text('No employees registered yet.'))
+              : ListView.builder(
+                  itemCount: employees.length,
+                  itemBuilder: (context, index) {
+                    final e = employees[index];
+                    final isPerm = (e['is_permanent'] ?? 1) == 1;
+                    return Card(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: ListTile(
+                        leading: const CircleAvatar(
+                          backgroundColor: Color(0xFF17365D),
+                          child: Icon(Icons.badge, color: Colors.white, size: 18),
+                        ),
+                        title: Text(
+                          '${e['emp_code'] ?? ''} ${e['full_name']}'.trim(),
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(
+                          'TIN: ${e['tin'] ?? 'N/A'} | Hired: ${e['hiring_date'] ?? '-'} | Basic: ${fmt.format((e['basic_salary'] as num?)?.toDouble() ?? 0.0)} | ${isPerm ? 'Permanent' : 'Contract'}\nEmergency: ${e['emergency_name'] ?? '-'} (${e['emergency_phone'] ?? '-'})',
+                        ),
+                        isThreeLine: true,
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          onPressed: () async {
+                            final db = await dbHelper.database;
+                            await db.delete('employees', where: 'id = ?', whereArgs: [e['id']]);
+                            _loadAll();
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  void _showAddEmployeeDialog() {
+    final codeCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
     final tinCtrl = TextEditingController();
     final posCtrl = TextEditingController();
-    final basicCtrl = TextEditingController(text: '0');
+    final hiringDateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
+    final emergNameCtrl = TextEditingController();
+    final emergPhoneCtrl = TextEditingController();
+    final salaryCtrl = TextEditingController(text: '0');
+    final taxAllowCtrl = TextEditingController(text: '0');
+    final nonTaxAllowCtrl = TextEditingController(text: '0');
+    bool isPermanent = true;
 
-    final transTaxCtrl = TextEditingController(text: '0');
-    final transNonCtrl = TextEditingController(text: '0');
-    final houseTaxCtrl = TextEditingController(text: '0');
-    final houseNonCtrl = TextEditingController(text: '0');
-    final posTaxCtrl = TextEditingController(text: '0');
-    final posNonCtrl = TextEditingController(text: '0');
-    final hardTaxCtrl = TextEditingController(text: '0');
-    final hardNonCtrl = TextEditingController(text: '0');
-    final otTaxCtrl = TextEditingController(text: '0');
-    final otherTaxCtrl = TextEditingController(text: '0');
-    final otherNonCtrl = TextEditingController(text: '0');
-
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        _exportBar(
-          'EMPLOYEES MASTER LIST',
-          _employees
-              .map((e) => ReportExportLine(
-                    label: '${e['emp_id']} - ${e['full_name']} (${e['position']})',
-                    amount: (e['basic_salary'] as num?)?.toDouble() ?? 0.0,
-                  ))
-              .toList(),
-        ),
-        Card(
-          elevation: 3,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Register Employee'),
+          content: SingleChildScrollView(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('Maintain Employees (የሰራተኞች መመዝገቢያ)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.deepPurple)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    SizedBox(width: 100, child: TextField(controller: idCtrl, decoration: const InputDecoration(labelText: 'Emp ID *', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name *', border: OutlineInputBorder(), isDense: true))),
-                  ],
+                TextField(
+                  controller: codeCtrl,
+                  decoration: const InputDecoration(labelText: 'Employee ID / Code', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: tinCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Employee TIN No', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: posCtrl, decoration: const InputDecoration(labelText: 'Position / Title', border: OutlineInputBorder(), isDense: true))),
-                  ],
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
-                TextField(controller: basicCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Basic Monthly Salary (ETB) *', border: OutlineInputBorder(), isDense: true)),
-                const Divider(height: 18),
-                const Text('Allowances (Taxable vs. Non-Taxable)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.black87)),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: transTaxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Transport (Taxable)', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: transNonCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Transport (Non-Tax)', border: OutlineInputBorder(), isDense: true))),
-                  ],
+                TextField(
+                  controller: tinCtrl,
+                  decoration: const InputDecoration(labelText: 'Employee TIN', border: OutlineInputBorder()),
                 ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: houseTaxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Housing (Taxable)', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: houseNonCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Housing (Non-Tax)', border: OutlineInputBorder(), isDense: true))),
-                  ],
+                const SizedBox(height: 8),
+                TextField(
+                  controller: posCtrl,
+                  decoration: const InputDecoration(labelText: 'Position / Job Title', border: OutlineInputBorder()),
                 ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: posTaxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Position (Taxable)', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: posNonCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Position (Non-Tax)', border: OutlineInputBorder(), isDense: true))),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: hardTaxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Hardship (Taxable)', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: hardNonCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Hardship (Non-Tax)', border: OutlineInputBorder(), isDense: true))),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: otTaxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Overtime (Taxable)', border: OutlineInputBorder(), isDense: true))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: otherTaxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Other (Taxable)', border: OutlineInputBorder(), isDense: true))),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                TextField(controller: otherNonCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Other Allowance (Non-Taxable)', border: OutlineInputBorder(), isDense: true)),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.deepPurple.shade700, foregroundColor: Colors.white),
-                    onPressed: () async {
-                      if (idCtrl.text.trim().isEmpty || nameCtrl.text.trim().isEmpty) return;
-                      final db = await _dbHelper.database;
-                      await db.insert('employees', {
-                        'company_id': DatabaseHelper.currentCompanyId,
-                        'emp_id': idCtrl.text.trim(),
-                        'full_name': nameCtrl.text.trim(),
-                        'tin_no': tinCtrl.text.trim(),
-                        'position': posCtrl.text.trim(),
-                        'basic_salary': double.tryParse(basicCtrl.text) ?? 0.0,
-                        'transport_taxable': double.tryParse(transTaxCtrl.text) ?? 0.0,
-                        'transport_nontaxable': double.tryParse(transNonCtrl.text) ?? 0.0,
-                        'housing_taxable': double.tryParse(houseTaxCtrl.text) ?? 0.0,
-                        'housing_nontaxable': double.tryParse(houseNonCtrl.text) ?? 0.0,
-                        'position_taxable': double.tryParse(posTaxCtrl.text) ?? 0.0,
-                        'position_nontaxable': double.tryParse(posNonCtrl.text) ?? 0.0,
-                        'hardship_taxable': double.tryParse(hardTaxCtrl.text) ?? 0.0,
-                        'hardship_nontaxable': double.tryParse(hardNonCtrl.text) ?? 0.0,
-                        'overtime_taxable': double.tryParse(otTaxCtrl.text) ?? 0.0,
-                        'other_taxable': double.tryParse(otherTaxCtrl.text) ?? 0.0,
-                        'other_nontaxable': double.tryParse(otherNonCtrl.text) ?? 0.0,
-                      });
-                      idCtrl.clear();
-                      nameCtrl.clear();
-                      tinCtrl.clear();
-                      posCtrl.clear();
-                      basicCtrl.text = '0';
-                      transTaxCtrl.text = '0';
-                      transNonCtrl.text = '0';
-                      houseTaxCtrl.text = '0';
-                      houseNonCtrl.text = '0';
-                      posTaxCtrl.text = '0';
-                      posNonCtrl.text = '0';
-                      hardTaxCtrl.text = '0';
-                      hardNonCtrl.text = '0';
-                      otTaxCtrl.text = '0';
-                      otherTaxCtrl.text = '0';
-                      otherNonCtrl.text = '0';
-                      await _loadAllMasterData();
-                    },
-                    icon: const Icon(Icons.badge),
-                    label: const Text('Save Employee Record'),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: hiringDateCtrl,
+                  readOnly: true,
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: DateTime.tryParse(hiringDateCtrl.text) ?? DateTime.now(),
+                      firstDate: DateTime(1990),
+                      lastDate: DateTime(2050),
+                    );
+                    if (picked != null) {
+                      setDialogState(() => hiringDateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
+                    }
+                  },
+                  decoration: const InputDecoration(
+                    labelText: 'Hiring Date',
+                    border: OutlineInputBorder(),
+                    suffixIcon: Icon(Icons.calendar_month),
                   ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: emergNameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Emergency Contact Name',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: emergPhoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Emergency Contact Phone No.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: salaryCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Basic Monthly Salary (ETB)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: taxAllowCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Taxable Allowance (ETB)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: nonTaxAllowCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Non-Taxable Transport Allowance', border: OutlineInputBorder()),
+                ),
+                SwitchListTile(
+                  title: const Text('Permanent Employee'),
+                  subtitle: const Text('Applies 7% Employee & 11% Employer Pension'),
+                  value: isPermanent,
+                  onChanged: (v) => setDialogState(() => isPermanent = v),
                 ),
               ],
             ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                final db = await dbHelper.database;
+                await db.insert('employees', {
+                  'emp_code': codeCtrl.text.trim(),
+                  'full_name': nameCtrl.text.trim(),
+                  'tin': tinCtrl.text.trim(),
+                  'position': posCtrl.text.trim(),
+                  'hiring_date': hiringDateCtrl.text.trim(),
+                  'emergency_name': emergNameCtrl.text.trim(),
+                  'emergency_phone': emergPhoneCtrl.text.trim(),
+                  'basic_salary': double.tryParse(salaryCtrl.text) ?? 0.0,
+                  'taxable_allowance': double.tryParse(taxAllowCtrl.text) ?? 0.0,
+                  'non_taxable_allowance': double.tryParse(nonTaxAllowCtrl.text) ?? 0.0,
+                  'is_permanent': isPermanent ? 1 : 0,
+                });
+                if (ctx.mounted) Navigator.pop(ctx);
+                _loadAll();
+              },
+              child: const Text('Save Employee'),
+            ),
+          ],
         ),
-        const SizedBox(height: 8),
-        ..._employees.map((e) => Card(
-              child: ListTile(
-                dense: true,
-                title: Text('${e['emp_id']} - ${e['full_name']} (${e['position']})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('TIN: ${e['tin_no']} | Basic Salary: ${e['basic_salary']} ETB'),
-                  trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
-                  onPressed: () async {
-                    final db = await _dbHelper.database;
-                    await db.delete('employees', where: 'id = ?', whereArgs: [e['id']]);
-                    await _loadAllMasterData();
-                  },
+      ),
+    );
+  }
+    // ===========================================================================
+  // TAB 6: FIXED ASSETS (LINKED WITH CHART OF ACCOUNTS + SAVE FIX)
+  // ===========================================================================
+  Widget _buildAssetsTab() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _showAddAssetDialog,
+                  icon: const Icon(Icons.add_business),
+                  label: const Text('Register Fixed Asset (Linked to Chart of Accounts)'),
                 ),
               ),
-            )),
+            ],
+          ),
+        ),
+        Expanded(
+          child: assets.isEmpty
+              ? const Center(child: Text('No fixed assets registered yet.'))
+              : ListView.builder(
+                  itemCount: assets.length,
+                  itemBuilder: (context, index) {
+                    final a = assets[index];
+                    final cost = (a['cost'] as num?)?.toDouble() ?? 0.0;
+                    final rate = (a['depreciation_rate'] as num?)?.toDouble() ?? 20.0;
+                    final accum = (a['accumulated_depreciation'] as num?)?.toDouble() ?? 0.0;
+                    final nbv = (cost - accum).clamp(0.0, double.infinity);
+
+                    return Card(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${a['asset_code'] ?? ''} - ${a['asset_name']} (${rate.toStringAsFixed(0)}%)',
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                  onPressed: () async {
+                                    final db = await dbHelper.database;
+                                    await db.delete('fixed_assets', where: 'id = ?', whereArgs: [a['id']]);
+                                    _loadAll();
+                                  },
+                                ),
+                              ],
+                            ),
+                            Text(
+                              'Cost: ${fmt.format(cost)} | Accum. Dep: ${fmt.format(accum)} | Net Book Value: ${fmt.format(nbv)}',
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () => _postDepreciation(a, isMonthly: true),
+                                  icon: const Icon(Icons.calendar_view_month, size: 16),
+                                  label: const Text('Post Monthly Dep.'),
+                                ),
+                                const SizedBox(width: 8),
+                                ElevatedButton.icon(
+                                  onPressed: () => _postDepreciation(a, isMonthly: false),
+                                  icon: const Icon(Icons.trending_down, size: 16),
+                                  label: const Text('Post Annual Dep.'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
       ],
     );
   }
+
+  Future<void> _postDepreciation(Map<String, dynamic> asset, {required bool isMonthly}) async {
+    final cost = (asset['cost'] as num?)?.toDouble() ?? 0.0;
+    final rate = (asset['depreciation_rate'] as num?)?.toDouble() ?? 20.0;
+    final accum = (asset['accumulated_depreciation'] as num?)?.toDouble() ?? 0.0;
+    final remaining = (cost - accum).clamp(0.0, double.infinity);
+    if (remaining <= 0) return;
+
+    final annualDep = cost * (rate / 100.0);
+    final depAmount = (isMonthly ? (annualDep / 12.0) : annualDep).clamp(0.0, remaining);
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final expAcc = (asset['dep_expense_account']?.toString().trim() ?? '').isNotEmpty
+        ? asset['dep_expense_account'].toString()
+        : '6300';
+    final accumAcc = (asset['accum_dep_account']?.toString().trim() ?? '').isNotEmpty
+        ? asset['accum_dep_account'].toString()
+        : '1590';
+
+    final db = await dbHelper.database;
+    await db.update(
+      'fixed_assets',
+      {'accumulated_depreciation': accum + depAmount},
+      where: 'id = ?',
+      whereArgs: [asset['id']],
+    );
+
+    await dbHelper.postJournalLine(
+      date: today,
+      referenceNo: 'DEP-${asset['asset_code'] ?? asset['id']}',
+      accountId: expAcc,
+      accountName: 'Depreciation Expense',
+      description: '${isMonthly ? 'Monthly' : 'Annual'} Depreciation - ${asset['asset_name']}',
+      debit: depAmount,
+      sourceType: 'Depreciation',
+    );
+    await dbHelper.postJournalLine(
+      date: today,
+      referenceNo: 'DEP-${asset['asset_code'] ?? asset['id']}',
+      accountId: accumAcc,
+      accountName: 'Accumulated Depreciation',
+      description: 'Accumulated Depreciation - ${asset['asset_name']}',
+      credit: depAmount,
+      sourceType: 'Depreciation',
+    );
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Posted ${fmt.format(depAmount)} ETB depreciation to General Ledger.')),
+    );
+    _loadAll();
+  }
+
+  void _showAddAssetDialog() {
+    final codeCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final costCtrl = TextEditingController(text: '0');
+    final dateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
+    String? selectedAssetAccountId;
+    String? selectedExpAccountId;
+    String? selectedAccumAccountId;
+    double rate = 20.0;
+
+    final nonCurrentAssetAccounts = accounts.where((a) => a['type'] == 'Non-Current Asset').toList();
+    final assetDropdownSource = nonCurrentAssetAccounts.isNotEmpty ? nonCurrentAssetAccounts : accounts;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Register Fixed Asset'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: selectedAssetAccountId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Select Asset from Chart of Accounts',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: assetDropdownSource.map((a) {
+                    final id = a['account_id'].toString();
+                    final name = a['account_name'].toString();
+                    return DropdownMenuItem<String>(
+                      value: id,
+                      child: Text('$id - $name', overflow: TextOverflow.ellipsis),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val == null) return;
+                    final matched = accounts.firstWhere((a) => a['account_id'].toString() == val);
+                    setDialogState(() {
+                      selectedAssetAccountId = val;
+                      codeCtrl.text = matched['account_id'].toString();
+                      nameCtrl.text = matched['account_name'].toString();
+                    });
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: codeCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Asset ID (Linked from Chart of Accounts)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Asset Name (Linked from Chart of Accounts)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: costCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Acquisition Cost (ETB)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<double>(
+                  value: rate,
+                  decoration: const InputDecoration(labelText: 'Tax Depreciation Rate', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 25.0, child: Text('25% - Computers, Software & Data Equipment')),
+                    DropdownMenuItem(value: 20.0, child: Text('20% - Vehicles, Machinery & Furniture')),
+                    DropdownMenuItem(value: 15.0, child: Text('15% - Special Industrial Equipment')),
+                                        DropdownMenuItem(value: 10.0, child: Text('10% - Intangible Assets')),
+                    DropdownMenuItem(value: 5.0, child: Text('5% - Buildings & Constructions')),
+                    DropdownMenuItem(value: 0.0, child: Text('0% - Land (Non-Depreciable)')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => rate = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: dateCtrl,
+                  readOnly: true,
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: DateTime.tryParse(dateCtrl.text) ?? DateTime.now(),
+                      firstDate: DateTime(1990),
+                      lastDate: DateTime(2050),
+                    );
+                    if (picked != null) {
+                      setDialogState(() => dateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
+                    }
+                  },
+                  decoration: const InputDecoration(
+                    labelText: 'Purchase Date',
+                    border: OutlineInputBorder(),
+                    suffixIcon: Icon(Icons.calendar_month),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: selectedExpAccountId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Depreciation Expense Account (Optional)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: accounts.map((a) {
+                    final id = a['account_id'].toString();
+                    return DropdownMenuItem<String>(
+                      value: id,
+                      child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis),
+                    );
+                  }).toList(),
+                  onChanged: (v) => setDialogState(() => selectedExpAccountId = v),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: selectedAccumAccountId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Accumulated Depreciation Account (Optional)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: accounts.map((a) {
+                    final id = a['account_id'].toString();
+                    return DropdownMenuItem<String>(
+                      value: id,
+                      child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis),
+                    );
+                  }).toList(),
+                  onChanged: (v) => setDialogState(() => selectedAccumAccountId = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Please select or enter Asset Name.')),
+                  );
+                  return;
+                }
+                await dbHelper.saveFixedAsset({
+                  'asset_code': codeCtrl.text.trim(),
+                  'asset_name': nameCtrl.text.trim(),
+                  'cost': double.tryParse(costCtrl.text) ?? 0.0,
+                  'depreciation_rate': rate,
+                  'purchase_date': dateCtrl.text.trim(),
+                  'accumulated_depreciation': 0.0,
+                  'asset_account': selectedAssetAccountId ?? codeCtrl.text.trim(),
+                  'dep_expense_account': selectedExpAccountId ?? '',
+                  'accum_dep_account': selectedAccumAccountId ?? '',
+                });
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _loadAll();
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Fixed Asset Saved Successfully!')),
+                );
+              },
+              child: const Text('Save Asset'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
-  
