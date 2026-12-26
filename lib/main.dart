@@ -714,7 +714,7 @@ class _AccountingDashboardScreenState extends State<AccountingDashboardScreen> {
                   ),
                   _navTile(
                     icon: Icons.badge,
-                    title: '4. TASKS: Payroll Entry (2,000+ Tax & Pension)',
+                    title: '4. TASKS: Payroll Registration Sheet',
                     subtitle: 'Ethiopian Employment Tax (2,000+ Bracket) & 7% / 11% Pension',
                     color: Colors.deepPurple.shade700,
                     onTap: () async {
