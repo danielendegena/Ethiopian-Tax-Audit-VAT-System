@@ -10,6 +10,8 @@ import 'purchases_screen.dart';
 import 'payroll_screen.dart';
 import 'accounting_tasks_screen.dart';
 import 'reports_screen.dart';
+import 'dart:math';
+import 'package:flutter/services.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,11 +39,130 @@ class EthiopianAccountingApp extends StatelessWidget {
           elevation: 2,
         ),
       ),
-      home: const SecurityGateScreen(),
+      home: const LicenseStartupGate(),
+    );
+  }
+}
+class LicenseStartupGate extends StatelessWidget {
+  const LicenseStartupGate({super.key});
+
+  static Future<Map<String, dynamic>> checkLicense() async {
+    final db = DatabaseHelper.instance;
+    String? deviceId = await db.getAppSetting('device_id');
+    if (deviceId == null || !RegExp(r'^\d{6}$').hasMatch(deviceId)) {
+      deviceId = (100000 + Random.secure().nextInt(900000)).toString();
+      await db.setAppSetting('device_id', deviceId);
+    }
+
+    final status = await db.getAppSetting('activation_status');
+    final expiryStr = await db.getAppSetting('license_expiry_date');
+    final cycle = int.tryParse(await db.getAppSetting('license_year_cycle') ?? '1') ?? 1;
+
+    if (status == 'active' && expiryStr != null) {
+      final exp = DateTime.tryParse(expiryStr);
+      if (exp != null && !DateTime.now().isAfter(exp.add(const Duration(days: 1)))) {
+        return {'valid': true, 'expired': false, 'deviceId': deviceId, 'cycle': cycle};
+      }
+      // 1 ዓመት ሲሞላው ወደ አዲስ ባለ 6-አኃዝ ቁጥር ይቀየራል
+      if (await db.getAppSetting('rotated_$expiryStr') != 'yes') {
+        deviceId = (100000 + Random.secure().nextInt(900000)).toString();
+        await db.setAppSetting('device_id', deviceId);
+        await db.setAppSetting('rotated_$expiryStr', 'yes');
+        await db.setAppSetting('activation_status', 'expired');
+      }
+      return {'valid': false, 'expired': true, 'deviceId': deviceId, 'cycle': cycle + 1};
+    }
+    return {'valid': false, 'expired': false, 'deviceId': deviceId, 'cycle': cycle};
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Map<String, dynamic>>(
+      future: checkLicense(),
+      builder: (context, snap) {
+        if (!snap.hasData) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        if (snap.data!['valid'] == true) return const SecurityGateScreen();
+        return _SimpleActivationPage(
+          deviceId: snap.data!['deviceId'],
+          cycle: snap.data!['cycle'],
+          isRenew: snap.data!['expired'],
+        );
+      },
     );
   }
 }
 
+class _SimpleActivationPage extends StatefulWidget {
+  final String deviceId;
+  final int cycle;
+  final bool isRenew;
+  const _SimpleActivationPage({required this.deviceId, required this.cycle, required this.isRenew});
+
+  @override
+  State<_SimpleActivationPage> createState() => _SimpleActivationPageState();
+}
+
+class _SimpleActivationPageState extends State<_SimpleActivationPage> {
+  final _ctrl = TextEditingController();
+  String _err = '';
+
+  Future<void> _submit() async {
+    final expected = ((int.parse(widget.deviceId) * 5) + 3232).toString();
+    if (_ctrl.text.trim() == expected) {
+      final expiry = DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 365)));
+      await DatabaseHelper.instance.saveActivation(licenseKey: expected, deviceId: widget.deviceId);
+      await DatabaseHelper.instance.setAppSetting('license_expiry_date', expiry);
+      await DatabaseHelper.instance.setAppSetting('license_year_cycle', widget.cycle.toString());
+      if (!mounted) return;
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const SecurityGateScreen()));
+    } else {
+      setState(() => _err = 'Invalid Code');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFE9EEF5),
+      body: Center(
+        child: Card(
+          margin: const EdgeInsets.all(24),
+          child: Container(
+            width: 380,
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(widget.isRenew ? '1-Year Renewal (Year ${widget.cycle})' : '1-Year Activation',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+                const SizedBox(height: 12),
+                SelectableText('Device Code: ${widget.deviceId}',
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                TextButton.icon(
+                  onPressed: () => Clipboard.setData(ClipboardData(text: widget.deviceId)),
+                  icon: const Icon(Icons.copy, size: 16),
+                  label: const Text('Copy 6-Digit Code'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _ctrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Enter Activation / Renewal Code',
+                    border: const OutlineInputBorder(),
+                    errorText: _err.isEmpty ? null : _err,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ElevatedButton(onPressed: _submit, child: const Text('ACTIVATE / RENEW (1 YEAR)')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 class SecurityGateScreen extends StatefulWidget {
   const SecurityGateScreen({super.key});
 
