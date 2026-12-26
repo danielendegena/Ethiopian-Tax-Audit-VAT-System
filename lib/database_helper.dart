@@ -1,325 +1,666 @@
 import 'dart:io';
-import 'package:path_provider/path_provider.dart';
-import 'package:sqflite/sqflite.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class DatabaseHelper {
-  static final DatabaseHelper _instance = DatabaseHelper._internal();
-  factory DatabaseHelper() => _instance;
-  DatabaseHelper._internal();
-
+  static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
-  // አሁን የተመረጠውን ድርጅት ID የሚይዝ
-  static int currentCompanyId = 1;
+
+  DatabaseHelper._init();
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDatabase();
+    _database = await _initDB('et_peachtree_mor_ifrs_v6.db');
     return _database!;
   }
 
-  Future<Database> _initDatabase() async {
-    String dbPath = await getDatabasesPath();
-    String path = join(dbPath, 'ethio_tax_ifrs_multi_v1.db');
-
-    // 1. ዋናው ዳታቤዝ በቫይረስ ቢጠፋ ወይም ቢበላሽ ከBackup መመለስ
-    await _restoreFromBackupIfCorrupted(path);
-
-    final db = await openDatabase(
-      path,
-      version: 1,
-      onCreate: _onCreate,
-      onConfigure: (db) async {
-        // ዳታቤዙ በድንገት እንዳይበላሽ WAL Mode ማብራት
-        await db.rawQuery('PRAGMA journal_mode = WAL;');
-      },
-    );
-
-    // 2. አፑ ሲከፈት የዕለቱን Auto-Backup መውሰድ
-    await createAutoBackup(path);
-
-    return db;
-  }
-
-  // በየቀኑ ራስ-ሰር Backup የሚወስድ ተግባር
-  static Future<String> createAutoBackup(String sourceDbPath) async {
-    try {
-      final File sourceFile = File(sourceDbPath);
-      if (!await sourceFile.exists()) return '';
-
-      final Directory docDir = await getApplicationDocumentsDirectory();
-      final Directory backupDir = Directory(join(docDir.path, 'EthioTax_Backups'));
-      if (!await backupDir.exists()) {
-        await backupDir.create(recursive: true);
-      }
-
-      String today = DateTime.now().toIso8601String().split('T').first;
-      String backupPath = join(backupDir.path, 'backup_$today.db');
-
-      await sourceFile.copy(backupPath);
-
-      // ከ 7 ቀን በላይ የቆዩ አሮጌ Backup ፋይሎችን ማጽዳት
-      final List<FileSystemEntity> files = backupDir.listSync()
-        ..sort((a, b) => b.path.compareTo(a.path));
-      if (files.length > 7) {
-        for (int i = 7; i < files.length; i++) {
-          await files[i].delete();
-        }
-      }
-
-      return backupPath;
-    } catch (e) {
-      return '';
+  Future<Database> _initDB(String filePath) async {
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
     }
+    final dbPath = await getDatabasesPath();
+    final path = join(dbPath, filePath);
+    return await openDatabase(
+      path,
+      version: 2,
+      onCreate: _createDB,
+      onUpgrade: _upgradeDB,
+    );
   }
 
-  // ዋናው ዳታቤዝ ከተበላሸ ከBackup የሚመልስ ተግባር
-  static Future<void> _restoreFromBackupIfCorrupted(String targetDbPath) async {
-    try {
-      final File targetFile = File(targetDbPath);
-      bool needsRestore = !await targetFile.exists() || (await targetFile.length()) == 0;
-
-      if (needsRestore) {
-        final Directory docDir = await getApplicationDocumentsDirectory();
-        final Directory backupDir = Directory(join(docDir.path, 'EthioTax_Backups'));
-        if (await backupDir.exists()) {
-          final List<FileSystemEntity> backups = backupDir
-              .listSync()
-              .where((f) => f.path.endsWith('.db'))
-              .toList()
-            ..sort((a, b) => b.path.compareTo(a.path));
-
-          if (backups.isNotEmpty) {
-            await File(backups.first.path).copy(targetDbPath);
-          }
-        }
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _onCreate(Database db, int version) async {
-    // 1. Device Activation & Annual License Gate
-    await db.execute('''
-      CREATE TABLE app_activation (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        request_code INTEGER,
-        is_activated INTEGER DEFAULT 0,
-        activated_date TEXT
-      )
-    ''');
-
-    // 2. Multi-Company Master Table (ከ1 በላይ ድርጅቶች)
+  Future<void> _createDB(Database db, int version) async {
     await db.execute('''
       CREATE TABLE company (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT,
-        tin_no TEXT,
-        vat_reg_no TEXT,
-        category TEXT DEFAULT 'Category A',
-        business_entity TEXT DEFAULT 'PLC',
+        tin TEXT,
+        vat_number TEXT,
+        tax_category TEXT DEFAULT 'Category A',
+        entity_type TEXT DEFAULT 'PLC',
         business_type TEXT DEFAULT 'Merchandise',
         address TEXT,
-        phone_no TEXT,
+        phone TEXT,
         email TEXT,
-        capital REAL DEFAULT 0.0,
-        long_term_loan REAL DEFAULT 0.0
+        vat_registered INTEGER DEFAULT 1,
+        fiscal_year_start TEXT
       )
     ''');
-        // 3. Chart of Accounts (16 Standard Types - ባዶ ሆኖ ይጀምራል፤ አካውንታንቱ በራሱ ያስገባል)
+
+    await db.execute('''
+      CREATE TABLE app_settings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        setting_key TEXT UNIQUE NOT NULL,
+        setting_value TEXT NOT NULL
+      )
+    ''');
+
     await db.execute('''
       CREATE TABLE chart_of_accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        account_id TEXT NOT NULL,
+        account_id TEXT UNIQUE NOT NULL,
         account_name TEXT NOT NULL,
-        account_type TEXT NOT NULL,
-        liquidity_rank INTEGER DEFAULT 10,
-        beginning_balance REAL DEFAULT 0.0
+        type TEXT NOT NULL,
+        liquidity_order INTEGER DEFAULT 50,
+        balance REAL DEFAULT 0.0
       )
     ''');
 
-    // 4. Customers Master Table (Multi-Company)
     await db.execute('''
-      CREATE TABLE customers (
+      CREATE TABLE journal_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        customer_id TEXT,
-        name TEXT NOT NULL,
-        tin_no TEXT,
-        vat_reg_no TEXT,
-        address TEXT,
-        phone_no TEXT,
-        email TEXT,
-        beginning_balance REAL DEFAULT 0.0
-      )
-    ''');
-        // 5. Vendors Master Table (Multi-Company)
-    await db.execute('''
-      CREATE TABLE vendors (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        vendor_id TEXT,
-        name TEXT NOT NULL,
-        tin_no TEXT,
-        vat_reg_no TEXT,
-        address TEXT,
-        phone_no TEXT,
-        email TEXT,
-        beginning_balance REAL DEFAULT 0.0
+        date TEXT NOT NULL,
+        reference_no TEXT,
+        fs_no TEXT,
+        account_id TEXT NOT NULL,
+        account_name TEXT,
+        description TEXT,
+        debit REAL DEFAULT 0.0,
+        credit REAL DEFAULT 0.0,
+        source_type TEXT DEFAULT 'General'
       )
     ''');
 
-    // 6. Inventory Items Table (Multi-Company)
+    await db.execute('''
+      CREATE TABLE source_documents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        doc_date TEXT NOT NULL,
+        doc_type TEXT NOT NULL,
+        fs_no TEXT,
+        reference_no TEXT,
+        party_name TEXT,
+        party_tin TEXT,
+        description TEXT,
+        supply_category TEXT DEFAULT '15% Standard',
+        has_vat INTEGER DEFAULT 0,
+        base_amount REAL DEFAULT 0.0,
+        vat_amount REAL DEFAULT 0.0,
+        wht_rate REAL DEFAULT 0.0,
+        wht_amount REAL DEFAULT 0.0,
+        net_amount REAL DEFAULT 0.0,
+        paid_amount REAL DEFAULT 0.0,
+        balance_due REAL DEFAULT 0.0,
+        payment_method TEXT DEFAULT 'Cash',
+        qr_payload TEXT
+      )
+    ''');
+        await db.execute('''
+      CREATE TABLE parties (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        party_code TEXT,
+        name TEXT NOT NULL,
+        tin TEXT,
+        phone TEXT,
+        address TEXT,
+        credit_limit REAL DEFAULT 0.0,
+        has_license INTEGER DEFAULT 1,
+        balance REAL DEFAULT 0.0
+      )
+    ''');
+
     await db.execute('''
       CREATE TABLE inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        item_id TEXT,
-        description TEXT NOT NULL,
-        unit TEXT,
+        item_code TEXT,
+        item_name TEXT NOT NULL,
+        unit TEXT DEFAULT 'PCs',
+        quantity_on_hand REAL DEFAULT 0.0,
         unit_cost REAL DEFAULT 0.0,
-        sales_price REAL DEFAULT 0.0,
-        qty_on_hand REAL DEFAULT 0.0,
-        vat_status TEXT DEFAULT '15% Taxable'
-      )
-    ''');
-        // 7. Fixed & Intangible Assets Table (Ethiopian Tax Pools - Multi-Company)
-    await db.execute('''
-      CREATE TABLE fixed_assets (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        asset_id TEXT,
-        asset_name TEXT NOT NULL,
-        pool_category TEXT,
-        depreciation_rate REAL DEFAULT 0.20,
-        acquisition_date TEXT,
-        cost REAL DEFAULT 0.0,
-        accumulated_dep REAL DEFAULT 0.0
+        selling_price REAL DEFAULT 0.0,
+        vat_type TEXT DEFAULT '15% Standard',
+        sales_account_id TEXT,
+        inventory_account_id TEXT,
+        cogs_account_id TEXT
       )
     ''');
 
-    // 8. Employees Master Table (ከሁሉም Taxable & Non-Taxable Allowances ጋር)
     await db.execute('''
       CREATE TABLE employees (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        emp_id TEXT,
+        emp_code TEXT,
         full_name TEXT NOT NULL,
-        tin_no TEXT,
+        tin TEXT,
         position TEXT,
+        hiring_date TEXT,
+        emergency_name TEXT,
+        emergency_phone TEXT,
         basic_salary REAL DEFAULT 0.0,
-        transport_taxable REAL DEFAULT 0.0,
-        transport_nontaxable REAL DEFAULT 0.0,
-        housing_taxable REAL DEFAULT 0.0,
-        housing_nontaxable REAL DEFAULT 0.0,
-        position_taxable REAL DEFAULT 0.0,
-        position_nontaxable REAL DEFAULT 0.0,
-        hardship_taxable REAL DEFAULT 0.0,
-        hardship_nontaxable REAL DEFAULT 0.0,
-        overtime_taxable REAL DEFAULT 0.0,
-        other_taxable REAL DEFAULT 0.0,
-        other_nontaxable REAL DEFAULT 0.0
-      )
-    ''');
-        // 9. Sales / Invoicing Table (Multi-Company)
-    await db.execute('''
-      CREATE TABLE sales (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        date TEXT,
-        invoice_no TEXT,
-        mrc_code TEXT,
-        customer_name TEXT,
-        customer_tin TEXT,
-        item_description TEXT,
-        account_id TEXT,
-        vat_type TEXT DEFAULT '15% Taxable',
-        amount REAL DEFAULT 0.0,
-        vat_amount REAL DEFAULT 0.0,
-        wht_amount REAL DEFAULT 0.0,
-        total_amount REAL DEFAULT 0.0,
-        payment_status TEXT DEFAULT 'Cash',
-        notes TEXT
+        taxable_allowance REAL DEFAULT 0.0,
+        non_taxable_allowance REAL DEFAULT 0.0,
+        is_permanent INTEGER DEFAULT 1
       )
     ''');
 
-    // 10. Purchases / Vendor Bills Table (Multi-Company)
     await db.execute('''
-      CREATE TABLE purchases (
+      CREATE TABLE payroll_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        date TEXT,
-        receipt_no TEXT,
-        mrc_code TEXT,
-        vendor_name TEXT,
-        vendor_tin TEXT,
-        item_description TEXT,
-        account_id TEXT,
-        vat_type TEXT DEFAULT '15% Taxable',
-        wht_type TEXT DEFAULT 'None',
-        amount REAL DEFAULT 0.0,
-        vat_amount REAL DEFAULT 0.0,
-        wht_amount REAL DEFAULT 0.0,
-        total_amount REAL DEFAULT 0.0,
-        payment_status TEXT DEFAULT 'Cash',
-        notes TEXT
-      )
-    ''');
-        // 11. Payroll Registration Sheet Table (Multi-Company)
-    await db.execute('''
-      CREATE TABLE payroll (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        date TEXT,
-        emp_id TEXT,
+        month_year TEXT NOT NULL,
+        pay_date TEXT NOT NULL,
+        employee_id INTEGER,
+        emp_code TEXT,
         employee_name TEXT,
+        employee_tin TEXT,
         basic_salary REAL DEFAULT 0.0,
+        overtime REAL DEFAULT 0.0,
         taxable_allowance REAL DEFAULT 0.0,
-        nontaxable_allowance REAL DEFAULT 0.0,
-        gross_salary REAL DEFAULT 0.0,
+        non_taxable_allowance REAL DEFAULT 0.0,
+        gross_pay REAL DEFAULT 0.0,
+        taxable_income REAL DEFAULT 0.0,
         income_tax REAL DEFAULT 0.0,
         employee_pension REAL DEFAULT 0.0,
         employer_pension REAL DEFAULT 0.0,
+        other_deductions REAL DEFAULT 0.0,
         net_pay REAL DEFAULT 0.0
       )
     ''');
 
-    // 12. General Journal Entries Table (Double-Entry Dr/Cr - Multi-Company)
     await db.execute('''
-      CREATE TABLE journal_entries (
+      CREATE TABLE fixed_assets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        date TEXT,
-        reference_no TEXT,
-        source_document TEXT,
-        description TEXT,
-        account_id TEXT,
-        account_name TEXT,
-        debit REAL DEFAULT 0.0,
-        credit REAL DEFAULT 0.0
+        asset_code TEXT,
+        asset_name TEXT NOT NULL,
+        cost REAL DEFAULT 0.0,
+        depreciation_rate REAL DEFAULT 20.0,
+        purchase_date TEXT,
+        accumulated_depreciation REAL DEFAULT 0.0,
+        asset_account TEXT,
+        dep_expense_account TEXT,
+        accum_dep_account TEXT
       )
     ''');
-        // 13. General Transactions & 10+ Years Source Documents Vault (Multi-Company)
+
     await db.execute('''
-      CREATE TABLE transactions (
+      CREATE TABLE bank_reconciliations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL DEFAULT 1,
-        date TEXT,
-        fiscal_year TEXT,
-        type TEXT,
-        account_id TEXT,
-        account_name TEXT,
-        party_name TEXT,
-        party_tin TEXT,
-        receipt_no TEXT,
-        mrc_code TEXT,
-        description TEXT,
-        amount REAL DEFAULT 0.0,
-        vat_amount REAL DEFAULT 0.0,
-        wht_amount REAL DEFAULT 0.0,
-        image_path TEXT
+        bank_account_id TEXT NOT NULL,
+        bank_name TEXT,
+        statement_date TEXT NOT NULL,
+        statement_balance REAL DEFAULT 0.0,
+        book_balance REAL DEFAULT 0.0,
+        deposits_in_transit REAL DEFAULT 0.0,
+        outstanding_checks REAL DEFAULT 0.0,
+        bank_error_add REAL DEFAULT 0.0,
+        bank_error_deduct REAL DEFAULT 0.0,
+        interest_earned REAL DEFAULT 0.0,
+        nsf_amount REAL DEFAULT 0.0,
+        service_charge REAL DEFAULT 0.0,
+        company_error_adjust REAL DEFAULT 0.0,
+        adjusted_bank_balance REAL DEFAULT 0.0,
+        adjusted_book_balance REAL DEFAULT 0.0,
+        difference REAL DEFAULT 0.0,
+        notes TEXT
       )
     ''');
+
+    await db.insert('app_settings', {
+      'setting_key': 'app_password',
+      'setting_value': '1234',
+    });
+  }
+
+  Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await _addColumnIfMissing(db, 'employees', 'hiring_date', 'TEXT');
+      await _addColumnIfMissing(db, 'employees', 'emergency_name', 'TEXT');
+      await _addColumnIfMissing(db, 'employees', 'emergency_phone', 'TEXT');
+      await _addColumnIfMissing(db, 'payroll_runs', 'emp_code', 'TEXT');
+      await _addColumnIfMissing(db, 'bank_reconciliations', 'bank_error_add', 'REAL DEFAULT 0.0');
+      await _addColumnIfMissing(db, 'bank_reconciliations', 'bank_error_deduct', 'REAL DEFAULT 0.0');
+      await _addColumnIfMissing(db, 'bank_reconciliations', 'interest_earned', 'REAL DEFAULT 0.0');
+      await _addColumnIfMissing(db, 'bank_reconciliations', 'service_charge', 'REAL DEFAULT 0.0');
+      await _addColumnIfMissing(db, 'bank_reconciliations', 'company_error_adjust', 'REAL DEFAULT 0.0');
+    }
+  }
+
+  Future<void> _addColumnIfMissing(Database db, String table, String column, String type) async {
+    final info = await db.rawQuery('PRAGMA table_info($table)');
+    final exists = info.any((row) => row['name'] == column);
+    if (!exists) {
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+    }
+  }
+
+    // ===========================================================================
+  // CHART OF ACCOUNTS
+  // ===========================================================================
+  Future<int> saveChartAccount({
+    required String accountId,
+    required String accountName,
+    required String type,
+    int liquidityOrder = 50,
+    double openingBalance = 0.0,
+  }) async {
+    final db = await database;
+    return db.insert(
+      'chart_of_accounts',
+      {
+        'account_id': accountId.trim(),
+        'account_name': accountName.trim(),
+        'type': type,
+        'liquidity_order': liquidityOrder,
+        'balance': openingBalance,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getChartOfAccounts({String? type}) async {
+    final db = await database;
+    if (type != null && type.isNotEmpty) {
+      return db.query(
+        'chart_of_accounts',
+        where: 'type = ?',
+        whereArgs: [type],
+        orderBy: 'liquidity_order ASC, account_id ASC',
+      );
+    }
+    return db.query('chart_of_accounts', orderBy: 'liquidity_order ASC, account_id ASC');
+  }
+
+  Future<void> deleteChartAccount(int id) async {
+    final db = await database;
+    await db.delete('chart_of_accounts', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ===========================================================================
+  // INVENTORY & FIXED ASSETS SAFE SAVE HELPERS
+  // ===========================================================================
+  Future<int> saveInventoryItem(Map<String, dynamic> data) async {
+    final db = await database;
+    return db.insert('inventory', data);
+  }
+
+  Future<int> saveFixedAsset(Map<String, dynamic> data) async {
+    final db = await database;
+    return db.insert('fixed_assets', data);
+  }
+    // ===========================================================================
+  // JOURNAL & SOURCE DOCUMENTS
+  // ===========================================================================
+  Future<void> postJournalLine({
+    required String date,
+    String referenceNo = '',
+    String fsNo = '',
+    required String accountId,
+    String accountName = '',
+    required String description,
+    double debit = 0.0,
+    double credit = 0.0,
+    String sourceType = 'General',
+  }) async {
+    final db = await database;
+    await db.insert('journal_entries', {
+      'date': date,
+      'reference_no': referenceNo,
+      'fs_no': fsNo,
+      'account_id': accountId,
+      'account_name': accountName,
+      'description': description,
+      'debit': debit,
+      'credit': credit,
+      'source_type': sourceType,
+    });
+  }
+
+  Future<int> saveSourceDocument({
+    required String docDate,
+    required String docType,
+    String fsNo = '',
+    String referenceNo = '',
+    String partyName = '',
+    String partyTin = '',
+    String description = '',
+    String supplyCategory = '15% Standard',
+    bool hasVat = false,
+    double baseAmount = 0.0,
+    double vatAmount = 0.0,
+    double whtRate = 0.0,
+    double whtAmount = 0.0,
+    double netAmount = 0.0,
+    double paidAmount = 0.0,
+    double balanceDue = 0.0,
+    String paymentMethod = 'Cash',
+    String qrPayload = '',
+  }) async {
+    final db = await database;
+    return db.insert('source_documents', {
+      'doc_date': docDate,
+      'doc_type': docType,
+      'fs_no': fsNo,
+      'reference_no': referenceNo,
+      'party_name': partyName,
+      'party_tin': partyTin,
+      'description': description,
+      'supply_category': supplyCategory,
+      'has_vat': hasVat ? 1 : 0,
+      'base_amount': baseAmount,
+      'vat_amount': vatAmount,
+      'wht_rate': whtRate,
+      'wht_amount': whtAmount,
+      'net_amount': netAmount,
+      'paid_amount': paidAmount,
+      'balance_due': balanceDue,
+      'payment_method': paymentMethod,
+      'qr_payload': qrPayload,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> getSourceDocuments({
+    String? docType,
+    String? startDate,
+    String? endDate,
+  }) async {
+    final db = await database;
+    final List<String> where = [];
+    final List<Object?> args = [];
+    if (docType != null && docType.isNotEmpty) {
+      where.add('doc_type = ?');
+      args.add(docType);
+    }
+    if (startDate != null && startDate.isNotEmpty) {
+      where.add('doc_date >= ?');
+      args.add(startDate);
+    }
+    if (endDate != null && endDate.isNotEmpty) {
+      where.add('doc_date <= ?');
+      args.add(endDate);
+    }
+    return db.query(
+      'source_documents',
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'doc_date DESC, id DESC',
+    );
+  }
+    // ===========================================================================
+  // RECEIVE MONEY & PAY BILLS
+  // ===========================================================================
+  Future<void> recordCustomerReceipt({
+    required int docId,
+    required String receiptDate,
+    required String receiptNo,
+    required String customerName,
+    required String customerTin,
+    required double amount,
+    required String cashAccountId,
+    required String arAccountId,
+    required String qrPayload,
+  }) async {
+    final db = await database;
+    final rows = await db.query('source_documents', where: 'id = ?', whereArgs: [docId]);
+    if (rows.isEmpty) return;
+    final doc = rows.first;
+    final newPaid = ((doc['paid_amount'] as num?)?.toDouble() ?? 0.0) + amount;
+    final newDue = (((doc['balance_due'] as num?)?.toDouble() ?? 0.0) - amount).clamp(0.0, double.infinity);
+
+    await db.update('source_documents', {'paid_amount': newPaid, 'balance_due': newDue}, where: 'id = ?', whereArgs: [docId]);
+    await saveSourceDocument(
+      docDate: receiptDate,
+      docType: 'Cash Receipt',
+      referenceNo: receiptNo,
+      fsNo: doc['fs_no']?.toString() ?? '',
+      partyName: customerName,
+      partyTin: customerTin,
+      description: 'Customer Receipt for ${doc['reference_no']}',
+      netAmount: amount,
+      paidAmount: amount,
+      paymentMethod: 'Cash/Bank',
+      qrPayload: qrPayload,
+    );
+    await postJournalLine(
+      date: receiptDate,
+      referenceNo: receiptNo,
+      accountId: cashAccountId,
+      accountName: 'Cash / Bank',
+      description: 'Receive Money from $customerName ($receiptNo)',
+      debit: amount,
+      sourceType: 'Receipt',
+    );
+    await postJournalLine(
+      date: receiptDate,
+      referenceNo: receiptNo,
+      accountId: arAccountId,
+      accountName: 'Accounts Receivable',
+      description: 'AR Settlement ($customerName)',
+      credit: amount,
+      sourceType: 'Receipt',
+    );
+  }
+
+  Future<void> recordVendorPayment({
+    required int docId,
+    required String paymentDate,
+    required String voucherNo,
+    required String vendorName,
+    required String vendorTin,
+    required double amount,
+    required String cashAccountId,
+    required String apAccountId,
+    required String qrPayload,
+  }) async {
+    final db = await database;
+    final rows = await db.query('source_documents', where: 'id = ?', whereArgs: [docId]);
+    if (rows.isEmpty) return;
+    final doc = rows.first;
+    final newPaid = ((doc['paid_amount'] as num?)?.toDouble() ?? 0.0) + amount;
+    final newDue = (((doc['balance_due'] as num?)?.toDouble() ?? 0.0) - amount).clamp(0.0, double.infinity);
+
+    await db.update('source_documents', {'paid_amount': newPaid, 'balance_due': newDue}, where: 'id = ?', whereArgs: [docId]);
+    await saveSourceDocument(
+      docDate: paymentDate,
+      docType: 'Payment Voucher',
+      referenceNo: voucherNo,
+      fsNo: doc['fs_no']?.toString() ?? '',
+      partyName: vendorName,
+      partyTin: vendorTin,
+      description: 'Vendor Payment for ${doc['reference_no']}',
+      netAmount: amount,
+      paidAmount: amount,
+      paymentMethod: 'Cash/Bank',
+      qrPayload: qrPayload,
+    );
+    await postJournalLine(
+      date: paymentDate,
+      referenceNo: voucherNo,
+      accountId: apAccountId,
+      accountName: 'Accounts Payable',
+      description: 'Pay Vendor Bill - $vendorName ($voucherNo)',
+      debit: amount,
+      sourceType: 'Payment',
+    );
+    await postJournalLine(
+      date: paymentDate,
+      referenceNo: voucherNo,
+      accountId: cashAccountId,
+      accountName: 'Cash / Bank',
+      description: 'Disbursement ($vendorName)',
+      credit: amount,
+      sourceType: 'Payment',
+    );
+  }
+
+    // ===========================================================================
+  // VAT & WHT DECLARATION QUERIES (INCLUDING INPUT VAT BREAKDOWN)
+  // ===========================================================================
+  Future<Map<String, dynamic>> getMorVatDeclarationData(String startDate, String endDate) async {
+    final db = await database;
+    final sales = await db.rawQuery('''
+      SELECT
+        COALESCE(SUM(CASE WHEN supply_category = '15% Standard' THEN base_amount ELSE 0 END), 0) AS std_taxable_sales,
+        COALESCE(SUM(CASE WHEN supply_category = '0% Zero-Rated' THEN base_amount ELSE 0 END), 0) AS zero_rated_sales,
+        COALESCE(SUM(CASE WHEN supply_category = 'Exempt' THEN base_amount ELSE 0 END), 0) AS exempt_sales,
+        COALESCE(SUM(vat_amount), 0) AS output_vat
+      FROM source_documents
+      WHERE doc_type = 'Sales Invoice' AND doc_date >= ? AND doc_date <= ?
+    ''', [startDate, endDate]);
+
+    final purchases = await db.rawQuery('''
+      SELECT
+        COALESCE(SUM(CASE WHEN supply_category = '15% Standard' THEN base_amount ELSE 0 END), 0) AS std_taxable_purchases,
+        COALESCE(SUM(CASE WHEN supply_category = '0% Zero-Rated' THEN base_amount ELSE 0 END), 0) AS zero_rated_purchases,
+        COALESCE(SUM(CASE WHEN supply_category = 'Exempt' THEN base_amount ELSE 0 END), 0) AS exempt_purchases,
+        COALESCE(SUM(vat_amount), 0) AS input_vat
+      FROM source_documents
+      WHERE doc_type = 'Purchase Bill' AND doc_date >= ? AND doc_date <= ?
+    ''', [startDate, endDate]);
+
+    final s = sales.first;
+    final p = purchases.first;
+    final outputVat = (s['output_vat'] as num).toDouble();
+    final inputVat = (p['input_vat'] as num).toDouble();
+
+    return {
+      'std_taxable_sales': (s['std_taxable_sales'] as num).toDouble(),
+      'zero_rated_sales': (s['zero_rated_sales'] as num).toDouble(),
+      'exempt_sales': (s['exempt_sales'] as num).toDouble(),
+      'output_vat': outputVat,
+      'std_taxable_purchases': (p['std_taxable_purchases'] as num).toDouble(),
+      'zero_rated_purchases': (p['zero_rated_purchases'] as num).toDouble(),
+      'exempt_purchases': (p['exempt_purchases'] as num).toDouble(),
+      'input_vat': inputVat,
+      'net_vat_payable': outputVat - inputVat,
+    };
+  }
+
+  Future<Map<String, dynamic>> getMorWhtDeclarationData(String startDate, String endDate) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT
+        COALESCE(SUM(CASE WHEN wht_rate = 3.0 THEN base_amount ELSE 0 END), 0) AS base_3_pct,
+        COALESCE(SUM(CASE WHEN wht_rate = 3.0 THEN wht_amount ELSE 0 END), 0) AS wht_3_pct,
+        COALESCE(SUM(CASE WHEN wht_rate = 30.0 THEN base_amount ELSE 0 END), 0) AS base_30_pct,
+        COALESCE(SUM(CASE WHEN wht_rate = 30.0 THEN wht_amount ELSE 0 END), 0) AS wht_30_pct,
+        COALESCE(SUM(CASE WHEN wht_rate NOT IN (3.0, 30.0) AND wht_rate > 0 THEN base_amount ELSE 0 END), 0) AS base_other_pct,
+        COALESCE(SUM(CASE WHEN wht_rate NOT IN (3.0, 30.0) AND wht_rate > 0 THEN wht_amount ELSE 0 END), 0) AS wht_other_pct,
+        COALESCE(SUM(wht_amount), 0) AS total_wht_payable
+      FROM source_documents
+      WHERE doc_type = 'Purchase Bill' AND wht_amount > 0 AND doc_date >= ? AND doc_date <= ?
+    ''', [startDate, endDate]);
+
+    final r = rows.first;
+    return {
+      'base_3_pct': (r['base_3_pct'] as num).toDouble(),
+      'wht_3_pct': (r['wht_3_pct'] as num).toDouble(),
+      'base_30_pct': (r['base_30_pct'] as num).toDouble(),
+      'wht_30_pct': (r['wht_30_pct'] as num).toDouble(),
+      'base_other_pct': (r['base_other_pct'] as num).toDouble(),
+      'wht_other_pct': (r['wht_other_pct'] as num).toDouble(),
+      'total_wht_payable': (r['total_wht_payable'] as num).toDouble(),
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> getTrialBalance(String startDate, String endDate) async {
+    final db = await database;
+    return db.rawQuery('''
+      SELECT
+        c.account_id,
+        c.account_name,
+        c.type,
+        c.liquidity_order,
+        c.balance AS opening_balance,
+        COALESCE(SUM(j.debit), 0.0) AS total_debit,
+        COALESCE(SUM(j.credit), 0.0) AS total_credit
+      FROM chart_of_accounts c
+      LEFT JOIN journal_entries j
+        ON c.account_id = j.account_id
+        AND j.date >= ? AND j.date <= ?
+      GROUP BY c.account_id, c.account_name, c.type, c.liquidity_order, c.balance
+      ORDER BY c.liquidity_order ASC, c.account_id ASC
+    ''', [startDate, endDate]);
+  }
+    static double calculateBusinessIncomeTax({
+    required String taxCategory,
+    required double grossTurnover,
+    required double profitBeforeTax,
+  }) {
+    if (taxCategory == 'Category B') {
+      if (grossTurnover <= 0) return 0.0;
+      if (grossTurnover <= 100000) return grossTurnover * 0.02;
+      if (grossTurnover <= 500000) return grossTurnover * 0.03;
+      if (grossTurnover <= 1000000) return grossTurnover * 0.05;
+      if (grossTurnover <= 1500000) return grossTurnover * 0.07;
+      return grossTurnover * 0.09;
+    }
+    return profitBeforeTax > 0 ? profitBeforeTax * 0.30 : 0.0;
+  }
+
+  static double calculateEthiopianEmploymentTax(double taxableIncome) {
+    if (taxableIncome <= 2000) return 0.0;
+    if (taxableIncome <= 4000) return (taxableIncome * 0.15) - 300.0;
+    if (taxableIncome <= 7000) return (taxableIncome * 0.20) - 500.0;
+    if (taxableIncome <= 10000) return (taxableIncome * 0.25) - 850.0;
+    if (taxableIncome <= 14000) return (taxableIncome * 0.30) - 1350.0;
+    return (taxableIncome * 0.35) - 2050.0;
+  }
+
+  Future<Map<String, dynamic>?> getCompanyProfile() async {
+    final db = await database;
+    final res = await db.query('company', limit: 1);
+    return res.isNotEmpty ? res.first : null;
+  }
+
+  Future<void> saveCompanyProfile(Map<String, dynamic> data) async {
+    final db = await database;
+    final existing = await getCompanyProfile();
+    if (existing == null) {
+      await db.insert('company', data);
+    } else {
+      await db.update('company', data, where: 'id = ?', whereArgs: [existing['id']]);
+    }
+  }
+
+  Future<void> setAppSetting(String key, String value) async {
+    final db = await database;
+    await db.insert(
+      'app_settings',
+      {'setting_key': key, 'setting_value': value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<String?> getAppSetting(String key) async {
+    final db = await database;
+    final rows = await db.query('app_settings', where: 'setting_key = ?', whereArgs: [key], limit: 1);
+    if (rows.isEmpty) return null;
+    return rows.first['setting_value']?.toString();
+  }
+
+  Future<bool> isActivated() async {
+    final status = await getAppSetting('activation_status');
+    return status == 'active';
+  }
+
+  Future<void> saveActivation({
+    required String licenseKey,
+    required String deviceId,
+    String? customerName,
+  }) async {
+    await setAppSetting('license_key', licenseKey);
+    await setAppSetting('device_id', deviceId);
+    await setAppSetting('customer_name', customerName ?? 'Licensed User');
+    await setAppSetting('activation_status', 'active');
   }
 }
-
