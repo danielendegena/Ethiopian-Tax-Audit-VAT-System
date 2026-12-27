@@ -25,7 +25,7 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -60,7 +60,8 @@ class DatabaseHelper {
     await db.execute('''
       CREATE TABLE chart_of_accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        account_id TEXT UNIQUE NOT NULL,
+        company_id INTEGER DEFAULT 1,
+        account_id TEXT NOT NULL,
         account_name TEXT NOT NULL,
         type TEXT NOT NULL,
         liquidity_order INTEGER DEFAULT 50,
@@ -71,6 +72,7 @@ class DatabaseHelper {
     await db.execute('''
       CREATE TABLE journal_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER DEFAULT 1,
         date TEXT NOT NULL,
         reference_no TEXT,
         fs_no TEXT,
@@ -86,6 +88,7 @@ class DatabaseHelper {
     await db.execute('''
       CREATE TABLE source_documents (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER DEFAULT 1,
         doc_date TEXT NOT NULL,
         doc_type TEXT NOT NULL,
         fs_no TEXT,
@@ -106,14 +109,16 @@ class DatabaseHelper {
         qr_payload TEXT
       )
     ''');
-        await db.execute('''
+      await db.execute('''
       CREATE TABLE parties (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER DEFAULT 1,
         type TEXT NOT NULL,
         party_code TEXT,
         name TEXT NOT NULL,
         tin TEXT,
         phone TEXT,
+        email TEXT,
         address TEXT,
         credit_limit REAL DEFAULT 0.0,
         has_license INTEGER DEFAULT 1,
@@ -124,6 +129,7 @@ class DatabaseHelper {
     await db.execute('''
       CREATE TABLE inventory (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER DEFAULT 1,
         item_code TEXT,
         item_name TEXT NOT NULL,
         unit TEXT DEFAULT 'PCs',
@@ -140,6 +146,7 @@ class DatabaseHelper {
     await db.execute('''
       CREATE TABLE employees (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER DEFAULT 1,
         emp_code TEXT,
         full_name TEXT NOT NULL,
         tin TEXT,
@@ -148,8 +155,13 @@ class DatabaseHelper {
         emergency_name TEXT,
         emergency_phone TEXT,
         basic_salary REAL DEFAULT 0.0,
+        taxable_allowance_type TEXT DEFAULT 'Position Allowance',
         taxable_allowance REAL DEFAULT 0.0,
+        non_taxable_allowance_type TEXT DEFAULT 'Transportation Allowance',
         non_taxable_allowance REAL DEFAULT 0.0,
+        other_non_taxable_type TEXT DEFAULT 'Medical Allowance',
+        other_non_taxable_allowance REAL DEFAULT 0.0,
+        other_amount REAL DEFAULT 0.0,
         is_permanent INTEGER DEFAULT 1
       )
     ''');
@@ -157,6 +169,7 @@ class DatabaseHelper {
     await db.execute('''
       CREATE TABLE payroll_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER DEFAULT 1,
         month_year TEXT NOT NULL,
         pay_date TEXT NOT NULL,
         employee_id INTEGER,
@@ -167,6 +180,8 @@ class DatabaseHelper {
         overtime REAL DEFAULT 0.0,
         taxable_allowance REAL DEFAULT 0.0,
         non_taxable_allowance REAL DEFAULT 0.0,
+        other_non_taxable_allowance REAL DEFAULT 0.0,
+        bonus REAL DEFAULT 0.0,
         gross_pay REAL DEFAULT 0.0,
         taxable_income REAL DEFAULT 0.0,
         income_tax REAL DEFAULT 0.0,
@@ -180,6 +195,7 @@ class DatabaseHelper {
     await db.execute('''
       CREATE TABLE fixed_assets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER DEFAULT 1,
         asset_code TEXT,
         asset_name TEXT NOT NULL,
         cost REAL DEFAULT 0.0,
@@ -195,6 +211,7 @@ class DatabaseHelper {
     await db.execute('''
       CREATE TABLE bank_reconciliations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER DEFAULT 1,
         bank_account_id TEXT NOT NULL,
         bank_name TEXT,
         statement_date TEXT NOT NULL,
@@ -219,14 +236,39 @@ class DatabaseHelper {
       'setting_key': 'app_password',
       'setting_value': '1234',
     });
+    await db.insert('app_settings', {
+      'setting_key': 'active_company_id',
+      'setting_value': '1',
+    });
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 2) {
+    if (oldVersion < 3) {
+      for (final tbl in [
+        'chart_of_accounts',
+        'journal_entries',
+        'source_documents',
+        'parties',
+        'inventory',
+        'employees',
+        'payroll_runs',
+        'fixed_assets',
+        'bank_reconciliations',
+      ]) {
+        await _addColumnIfMissing(db, tbl, 'company_id', 'INTEGER DEFAULT 1');
+      }
+      await _addColumnIfMissing(db, 'parties', 'email', 'TEXT');
       await _addColumnIfMissing(db, 'employees', 'hiring_date', 'TEXT');
       await _addColumnIfMissing(db, 'employees', 'emergency_name', 'TEXT');
       await _addColumnIfMissing(db, 'employees', 'emergency_phone', 'TEXT');
+      await _addColumnIfMissing(db, 'employees', 'taxable_allowance_type', "TEXT DEFAULT 'Position Allowance'");
+      await _addColumnIfMissing(db, 'employees', 'non_taxable_allowance_type', "TEXT DEFAULT 'Transportation Allowance'");
+      await _addColumnIfMissing(db, 'employees', 'other_non_taxable_type', "TEXT DEFAULT 'Medical Allowance'");
+      await _addColumnIfMissing(db, 'employees', 'other_non_taxable_allowance', 'REAL DEFAULT 0.0');
+      await _addColumnIfMissing(db, 'employees', 'other_amount', 'REAL DEFAULT 0.0');
       await _addColumnIfMissing(db, 'payroll_runs', 'emp_code', 'TEXT');
+      await _addColumnIfMissing(db, 'payroll_runs', 'other_non_taxable_allowance', 'REAL DEFAULT 0.0');
+      await _addColumnIfMissing(db, 'payroll_runs', 'bonus', 'REAL DEFAULT 0.0');
       await _addColumnIfMissing(db, 'bank_reconciliations', 'bank_error_add', 'REAL DEFAULT 0.0');
       await _addColumnIfMissing(db, 'bank_reconciliations', 'bank_error_deduct', 'REAL DEFAULT 0.0');
       await _addColumnIfMissing(db, 'bank_reconciliations', 'interest_earned', 'REAL DEFAULT 0.0');
@@ -243,8 +285,17 @@ class DatabaseHelper {
     }
   }
 
+  Future<int> getActiveCompanyId() async {
+    final val = await getAppSetting('active_company_id');
+    return int.tryParse(val ?? '1') ?? 1;
+  }
+
+  Future<void> setActiveCompanyId(int companyId) async {
+    await setAppSetting('active_company_id', companyId.toString());
+  }
+
     // ===========================================================================
-  // CHART OF ACCOUNTS
+  // CHART OF ACCOUNTS (MULTI-COMPANY AWARE)
   // ===========================================================================
   Future<int> saveChartAccount({
     required String accountId,
@@ -254,30 +305,52 @@ class DatabaseHelper {
     double openingBalance = 0.0,
   }) async {
     final db = await database;
-    return db.insert(
+    final compId = await getActiveCompanyId();
+    final existing = await db.query(
       'chart_of_accounts',
-      {
-        'account_id': accountId.trim(),
-        'account_name': accountName.trim(),
-        'type': type,
-        'liquidity_order': liquidityOrder,
-        'balance': openingBalance,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      where: 'company_id = ? AND account_id = ?',
+      whereArgs: [compId, accountId.trim()],
     );
+    if (existing.isNotEmpty) {
+      return db.update(
+        'chart_of_accounts',
+        {
+          'account_name': accountName.trim(),
+          'type': type,
+          'liquidity_order': liquidityOrder,
+          'balance': openingBalance,
+        },
+        where: 'id = ?',
+        whereArgs: [existing.first['id']],
+      );
+    }
+    return db.insert('chart_of_accounts', {
+      'company_id': compId,
+      'account_id': accountId.trim(),
+      'account_name': accountName.trim(),
+      'type': type,
+      'liquidity_order': liquidityOrder,
+      'balance': openingBalance,
+    });
   }
 
   Future<List<Map<String, dynamic>>> getChartOfAccounts({String? type}) async {
     final db = await database;
+    final compId = await getActiveCompanyId();
     if (type != null && type.isNotEmpty) {
       return db.query(
         'chart_of_accounts',
-        where: 'type = ?',
-        whereArgs: [type],
+        where: 'company_id = ? AND type = ?',
+        whereArgs: [compId, type],
         orderBy: 'liquidity_order ASC, account_id ASC',
       );
     }
-    return db.query('chart_of_accounts', orderBy: 'liquidity_order ASC, account_id ASC');
+    return db.query(
+      'chart_of_accounts',
+      where: 'company_id = ?',
+      whereArgs: [compId],
+      orderBy: 'liquidity_order ASC, account_id ASC',
+    );
   }
 
   Future<void> deleteChartAccount(int id) async {
@@ -290,15 +363,20 @@ class DatabaseHelper {
   // ===========================================================================
   Future<int> saveInventoryItem(Map<String, dynamic> data) async {
     final db = await database;
-    return db.insert('inventory', data);
+    final compId = await getActiveCompanyId();
+    final payload = Map<String, dynamic>.from(data)..['company_id'] = compId;
+    return db.insert('inventory', payload);
   }
 
   Future<int> saveFixedAsset(Map<String, dynamic> data) async {
     final db = await database;
-    return db.insert('fixed_assets', data);
+    final compId = await getActiveCompanyId();
+    final payload = Map<String, dynamic>.from(data)..['company_id'] = compId;
+    return db.insert('fixed_assets', payload);
   }
-    // ===========================================================================
-  // JOURNAL & SOURCE DOCUMENTS
+
+  // ===========================================================================
+  // JOURNAL & SOURCE DOCUMENTS (MULTI-COMPANY AWARE)
   // ===========================================================================
   Future<void> postJournalLine({
     required String date,
@@ -312,7 +390,9 @@ class DatabaseHelper {
     String sourceType = 'General',
   }) async {
     final db = await database;
+    final compId = await getActiveCompanyId();
     await db.insert('journal_entries', {
+      'company_id': compId,
       'date': date,
       'reference_no': referenceNo,
       'fs_no': fsNo,
@@ -346,7 +426,9 @@ class DatabaseHelper {
     String qrPayload = '',
   }) async {
     final db = await database;
+    final compId = await getActiveCompanyId();
     return db.insert('source_documents', {
+      'company_id': compId,
       'doc_date': docDate,
       'doc_type': docType,
       'fs_no': fsNo,
@@ -374,8 +456,9 @@ class DatabaseHelper {
     String? endDate,
   }) async {
     final db = await database;
-    final List<String> where = [];
-    final List<Object?> args = [];
+    final compId = await getActiveCompanyId();
+    final List<String> where = ['company_id = ?'];
+    final List<Object?> args = [compId];
     if (docType != null && docType.isNotEmpty) {
       where.add('doc_type = ?');
       args.add(docType);
@@ -390,12 +473,12 @@ class DatabaseHelper {
     }
     return db.query(
       'source_documents',
-      where: where.isEmpty ? null : where.join(' AND '),
-      whereArgs: args.isEmpty ? null : args,
+      where: where.join(' AND '),
+      whereArgs: args,
       orderBy: 'doc_date DESC, id DESC',
     );
   }
-    // ===========================================================================
+   // ===========================================================================
   // RECEIVE MONEY & PAY BILLS
   // ===========================================================================
   Future<void> recordCustomerReceipt({
@@ -502,11 +585,12 @@ class DatabaseHelper {
     );
   }
 
-    // ===========================================================================
-  // VAT & WHT DECLARATION QUERIES (INCLUDING INPUT VAT BREAKDOWN)
+  // ===========================================================================
+  // VAT & WHT DECLARATION QUERIES (MULTI-COMPANY AWARE)
   // ===========================================================================
   Future<Map<String, dynamic>> getMorVatDeclarationData(String startDate, String endDate) async {
     final db = await database;
+    final compId = await getActiveCompanyId();
     final sales = await db.rawQuery('''
       SELECT
         COALESCE(SUM(CASE WHEN supply_category = '15% Standard' THEN base_amount ELSE 0 END), 0) AS std_taxable_sales,
@@ -514,8 +598,8 @@ class DatabaseHelper {
         COALESCE(SUM(CASE WHEN supply_category = 'Exempt' THEN base_amount ELSE 0 END), 0) AS exempt_sales,
         COALESCE(SUM(vat_amount), 0) AS output_vat
       FROM source_documents
-      WHERE doc_type = 'Sales Invoice' AND doc_date >= ? AND doc_date <= ?
-    ''', [startDate, endDate]);
+      WHERE company_id = ? AND doc_type = 'Sales Invoice' AND doc_date >= ? AND doc_date <= ?
+    ''', [compId, startDate, endDate]);
 
     final purchases = await db.rawQuery('''
       SELECT
@@ -524,8 +608,8 @@ class DatabaseHelper {
         COALESCE(SUM(CASE WHEN supply_category = 'Exempt' THEN base_amount ELSE 0 END), 0) AS exempt_purchases,
         COALESCE(SUM(vat_amount), 0) AS input_vat
       FROM source_documents
-      WHERE doc_type = 'Purchase Bill' AND doc_date >= ? AND doc_date <= ?
-    ''', [startDate, endDate]);
+      WHERE company_id = ? AND doc_type = 'Purchase Bill' AND doc_date >= ? AND doc_date <= ?
+    ''', [compId, startDate, endDate]);
 
     final s = sales.first;
     final p = purchases.first;
@@ -547,6 +631,7 @@ class DatabaseHelper {
 
   Future<Map<String, dynamic>> getMorWhtDeclarationData(String startDate, String endDate) async {
     final db = await database;
+    final compId = await getActiveCompanyId();
     final rows = await db.rawQuery('''
       SELECT
         COALESCE(SUM(CASE WHEN wht_rate = 3.0 THEN base_amount ELSE 0 END), 0) AS base_3_pct,
@@ -557,8 +642,8 @@ class DatabaseHelper {
         COALESCE(SUM(CASE WHEN wht_rate NOT IN (3.0, 30.0) AND wht_rate > 0 THEN wht_amount ELSE 0 END), 0) AS wht_other_pct,
         COALESCE(SUM(wht_amount), 0) AS total_wht_payable
       FROM source_documents
-      WHERE doc_type = 'Purchase Bill' AND wht_amount > 0 AND doc_date >= ? AND doc_date <= ?
-    ''', [startDate, endDate]);
+      WHERE company_id = ? AND doc_type = 'Purchase Bill' AND wht_amount > 0 AND doc_date >= ? AND doc_date <= ?
+    ''', [compId, startDate, endDate]);
 
     final r = rows.first;
     return {
@@ -574,6 +659,7 @@ class DatabaseHelper {
 
   Future<List<Map<String, dynamic>>> getTrialBalance(String startDate, String endDate) async {
     final db = await database;
+    final compId = await getActiveCompanyId();
     return db.rawQuery('''
       SELECT
         c.account_id,
@@ -586,12 +672,15 @@ class DatabaseHelper {
       FROM chart_of_accounts c
       LEFT JOIN journal_entries j
         ON c.account_id = j.account_id
+        AND j.company_id = ?
         AND j.date >= ? AND j.date <= ?
+      WHERE c.company_id = ?
       GROUP BY c.account_id, c.account_name, c.type, c.liquidity_order, c.balance
       ORDER BY c.liquidity_order ASC, c.account_id ASC
-    ''', [startDate, endDate]);
+    ''', [compId, startDate, endDate, compId]);
   }
-    static double calculateBusinessIncomeTax({
+
+  static double calculateBusinessIncomeTax({
     required String taxCategory,
     required double grossTurnover,
     required double profitBeforeTax,
@@ -616,17 +705,40 @@ class DatabaseHelper {
     return (taxableIncome * 0.35) - 2050.0;
   }
 
-  Future<Map<String, dynamic>?> getCompanyProfile() async {
+  // ===========================================================================
+  // MULTI-COMPANY PROFILE MANAGEMENT (ADD NEW & OPEN EXISTING)
+  // ===========================================================================
+  Future<List<Map<String, dynamic>>> getAllCompanies() async {
     final db = await database;
-    final res = await db.query('company', limit: 1);
-    return res.isNotEmpty ? res.first : null;
+    return db.query('company', orderBy: 'id ASC');
+  }
+
+    Future<Map<String, dynamic>?> getCompanyProfile() async {
+    final db = await database;
+    final compId = await getActiveCompanyId();
+    final res = await db.query('company', where: 'id = ?', whereArgs: [compId], limit: 1);
+    if (res.isNotEmpty) return res.first;
+    final fallback = await db.query('company', limit: 1);
+    if (fallback.isNotEmpty) {
+      await setActiveCompanyId(fallback.first['id'] as int);
+      return fallback.first;
+    }
+    return null;
+  }
+
+  Future<int> addNewCompanyProfile(Map<String, dynamic> data) async {
+    final db = await database;
+    final newId = await db.insert('company', data);
+    await setActiveCompanyId(newId);
+    return newId;
   }
 
   Future<void> saveCompanyProfile(Map<String, dynamic> data) async {
     final db = await database;
     final existing = await getCompanyProfile();
     if (existing == null) {
-      await db.insert('company', data);
+      final newId = await db.insert('company', data);
+      await setActiveCompanyId(newId);
     } else {
       await db.update('company', data, where: 'id = ?', whereArgs: [existing['id']]);
     }
