@@ -3,7 +3,8 @@ import 'package:intl/intl.dart';
 import 'database_helper.dart';
 
 class MaintainScreen extends StatefulWidget {
-  const MaintainScreen({super.key});
+  final int initialTabIndex;
+  const MaintainScreen({super.key, this.initialTabIndex = 0});
 
   @override
   State<MaintainScreen> createState() => _MaintainScreenState();
@@ -22,10 +23,28 @@ class _MaintainScreenState extends State<MaintainScreen>
   List<Map<String, dynamic>> employees = [];
   List<Map<String, dynamic>> assets = [];
 
+  static const List<String> ethiopianAllowances = [
+    'Transportation Allowance',
+    'House Allowance',
+    'Position Allowance',
+    'Desert Allowance',
+    'Medical Allowance',
+    'Hardship Allowance',
+    'Acting Allowance',
+    'Fuel Allowance',
+    'Telephone Allowance',
+    'Meal Allowance',
+    'Representation Allowance',
+  ];
+
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 6, vsync: this);
+    _tabController = TabController(
+      length: 6,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 5),
+    );
     _loadAll();
   }
 
@@ -37,12 +56,13 @@ class _MaintainScreenState extends State<MaintainScreen>
 
   Future<void> _loadAll() async {
     final db = await dbHelper.database;
+    final compId = await dbHelper.getActiveCompanyId();
     final accRes = await dbHelper.getChartOfAccounts();
-    final custRes = await db.query('parties', where: "type = 'Customer'", orderBy: 'id DESC');
-    final vendRes = await db.query('parties', where: "type = 'Vendor'", orderBy: 'id DESC');
-    final itemRes = await db.query('inventory', orderBy: 'id DESC');
-    final empRes = await db.query('employees', orderBy: 'id DESC');
-    final assetRes = await db.query('fixed_assets', orderBy: 'id DESC');
+    final custRes = await db.query('parties', where: "company_id = ? AND type = 'Customer'", whereArgs: [compId], orderBy: 'id DESC');
+    final vendRes = await db.query('parties', where: "company_id = ? AND type = 'Vendor'", whereArgs: [compId], orderBy: 'id DESC');
+    final itemRes = await db.query('inventory', where: 'company_id = ?', whereArgs: [compId], orderBy: 'id DESC');
+    final empRes = await db.query('employees', where: 'company_id = ?', whereArgs: [compId], orderBy: 'id DESC');
+    final assetRes = await db.query('fixed_assets', where: 'company_id = ?', whereArgs: [compId], orderBy: 'id DESC');
 
     if (!mounted) return;
     setState(() {
@@ -89,8 +109,9 @@ class _MaintainScreenState extends State<MaintainScreen>
       ),
     );
   }
-    // ===========================================================================
-  // TAB 1: ACCOUNTANT-CONTROLLED CHART OF ACCOUNTS
+
+  // ===========================================================================
+  // TAB 1: CHART OF ACCOUNTS (3 EQUITY TYPES + DIVIDEND, NO LIQUIDITY INPUT)
   // ===========================================================================
   Widget _buildAccountsTab() {
     return Column(
@@ -132,20 +153,14 @@ class _MaintainScreenState extends State<MaintainScreen>
                           backgroundColor: const Color(0xFF17365D),
                           child: Text(
                             a['account_id'].toString(),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
+                            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                           ),
                         ),
                         title: Text(
                           '${a['account_id']} - ${a['account_name']}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        subtitle: Text(
-                          'Type: ${a['type']} | Liquidity Order: ${a['liquidity_order'] ?? 50} | Opening: ${fmt.format(bal)} ETB',
-                        ),
+                        subtitle: Text('Classification: ${a['type']} | Beginning Balance: ${fmt.format(bal)} ETB'),
                         trailing: IconButton(
                           icon: const Icon(Icons.delete_outline, color: Colors.red),
                           onPressed: () async {
@@ -166,20 +181,29 @@ class _MaintainScreenState extends State<MaintainScreen>
     final idCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
     final balCtrl = TextEditingController(text: '0.00');
-    final liqCtrl = TextEditingController(text: '10');
     String type = 'Non-Current Asset';
 
     final accountTypes = [
       'Non-Current Asset',
       'Current Asset',
-      'Equity',
+      "Equity-doesn't close",
+      'Equity-gets closed',
+      'Equity-Retained Earnings',
+      'Drawings',
+      'Dividend',
       'Non-Current Liability',
       'Current Liability',
       'Revenue',
       'COGS',
       'Expense',
-      'Drawings',
     ];
+
+    int autoLiquidityForType(String t) {
+      if (t == 'Non-Current Asset' || t == 'Non-Current Liability') return 10;
+      if (t.startsWith('Equity') || t == 'Drawings' || t == 'Dividend') return 20;
+      if (t == 'Current Asset' || t == 'Current Liability') return 50;
+      return 30;
+    }
 
     showDialog(
       context: context,
@@ -212,32 +236,10 @@ class _MaintainScreenState extends State<MaintainScreen>
                     labelText: 'Account Classification',
                     border: OutlineInputBorder(),
                   ),
-                  items: accountTypes
-                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                      .toList(),
+                  items: accountTypes.map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
                   onChanged: (v) {
-                    if (v != null) {
-                      setDialogState(() {
-                        type = v;
-                        if (v == 'Non-Current Asset' || v == 'Non-Current Liability') {
-                          liqCtrl.text = '10';
-                        } else if (v == 'Current Asset' || v == 'Current Liability') {
-                          liqCtrl.text = '50';
-                        } else {
-                          liqCtrl.text = '30';
-                        }
-                      });
-                    }
+                    if (v != null) setDialogState(() => type = v);
                   },
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: liqCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Liquidity Order (1 = Less Liquid, 100 = Higher Liquid)',
-                    border: OutlineInputBorder(),
-                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -260,7 +262,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                   accountId: idCtrl.text.trim(),
                   accountName: nameCtrl.text.trim(),
                   type: type,
-                  liquidityOrder: int.tryParse(liqCtrl.text) ?? 50,
+                  liquidityOrder: autoLiquidityForType(type),
                   openingBalance: double.tryParse(balCtrl.text) ?? 0.0,
                 );
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -274,7 +276,7 @@ class _MaintainScreenState extends State<MaintainScreen>
     );
   }
     // ===========================================================================
-  // TAB 2 & 3: CUSTOMERS & VENDORS (3% VS 30% WHT LICENSE FLAG)
+  // TAB 2 & 3: CUSTOMERS & VENDORS (WITH EMAIL + CUSTOMER/VENDOR DEFAULTS)
   // ===========================================================================
   Widget _buildPartiesTab(String partyType) {
     final list = partyType == 'Customer' ? customers : vendors;
@@ -285,10 +287,21 @@ class _MaintainScreenState extends State<MaintainScreen>
           child: Row(
             children: [
               Expanded(
+                flex: 2,
                 child: ElevatedButton.icon(
                   onPressed: () => _showAddPartyDialog(partyType),
                   icon: const Icon(Icons.person_add),
                   label: Text('Add New $partyType'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => partyType == 'Customer'
+                      ? _showCustomerDefaultsDialog()
+                      : _showVendorDefaultsDialog(),
+                  icon: const Icon(Icons.tune),
+                  label: Text('$partyType Defaults'),
                 ),
               ),
             ],
@@ -302,6 +315,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                   itemBuilder: (context, index) {
                     final p = list[index];
                     final hasLic = (p['has_license'] ?? 1) == 1;
+                    final email = p['email']?.toString() ?? '';
                     return Card(
                       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                       child: ListTile(
@@ -318,8 +332,8 @@ class _MaintainScreenState extends State<MaintainScreen>
                         ),
                         subtitle: Text(
                           partyType == 'Vendor'
-                              ? 'TIN: ${p['tin'] ?? 'N/A'} | ${hasLic ? 'Valid License (3% WHT)' : 'No License/TIN (30% WHT)'}'
-                              : 'TIN: ${p['tin'] ?? 'N/A'} | Phone: ${p['phone'] ?? ''} | Limit: ${fmt.format((p['credit_limit'] as num?)?.toDouble() ?? 0.0)}',
+                              ? 'TIN: ${p['tin'] ?? 'N/A'} | Email: ${email.isEmpty ? '-' : email} | ${hasLic ? 'Licensed (3% WHT)' : 'Unlicensed (30% WHT)'}'
+                              : 'TIN: ${p['tin'] ?? 'N/A'} | Phone: ${p['phone'] ?? '-'} | Email: ${email.isEmpty ? '-' : email}',
                         ),
                         trailing: IconButton(
                           icon: const Icon(Icons.delete_outline, color: Colors.red),
@@ -338,11 +352,169 @@ class _MaintainScreenState extends State<MaintainScreen>
     );
   }
 
+  Future<void> _showCustomerDefaultsDialog() async {
+    String? defSalesAcc = await dbHelper.getAppSetting('def_cust_sales_acc');
+    String? defArAcc = await dbHelper.getAppSetting('def_cust_ar_acc');
+    String? defCashAcc = await dbHelper.getAppSetting('def_cust_cash_acc');
+    String? defVatAcc = await dbHelper.getAppSetting('def_cust_vat_acc');
+    String defVatType = await dbHelper.getAppSetting('def_cust_vat_type') ?? '15% Standard';
+    String defTerms = await dbHelper.getAppSetting('def_cust_terms') ?? 'Cash';
+
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Customer Defaults Setup'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _coaDropdown('Default Sales Revenue Account', defSalesAcc, (v) => setDialogState(() => defSalesAcc = v)),
+                const SizedBox(height: 8),
+                _coaDropdown('Default Accounts Receivable (AR)', defArAcc, (v) => setDialogState(() => defArAcc = v)),
+                const SizedBox(height: 8),
+                _coaDropdown('Default Cash / Bank Account', defCashAcc, (v) => setDialogState(() => defCashAcc = v)),
+                const SizedBox(height: 8),
+                _coaDropdown('Default Output VAT Account', defVatAcc, (v) => setDialogState(() => defVatAcc = v)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: defVatType,
+                  decoration: const InputDecoration(labelText: 'Default Sales VAT Category', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: '15% Standard', child: Text('15% Standard VAT')),
+                    DropdownMenuItem(value: '0% Zero-Rated', child: Text('0% Zero-Rated')),
+                    DropdownMenuItem(value: 'Exempt', child: Text('VAT Exempt')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => defVatType = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: defTerms,
+                  decoration: const InputDecoration(labelText: 'Default Payment Terms', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 'Cash', child: Text('Cash / Bank')),
+                    DropdownMenuItem(value: 'Credit', child: Text('Credit (AR)')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => defTerms = v);
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (defSalesAcc != null) await dbHelper.setAppSetting('def_cust_sales_acc', defSalesAcc!);
+                if (defArAcc != null) await dbHelper.setAppSetting('def_cust_ar_acc', defArAcc!);
+                if (defCashAcc != null) await dbHelper.setAppSetting('def_cust_cash_acc', defCashAcc!);
+                if (defVatAcc != null) await dbHelper.setAppSetting('def_cust_vat_acc', defVatAcc!);
+                await dbHelper.setAppSetting('def_cust_vat_type', defVatType);
+                await dbHelper.setAppSetting('def_cust_terms', defTerms);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Customer Defaults Saved!')));
+              },
+              child: const Text('Save Defaults'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showVendorDefaultsDialog() async {
+    String? defExpAcc = await dbHelper.getAppSetting('def_vend_exp_acc');
+    String? defApAcc = await dbHelper.getAppSetting('def_vend_ap_acc');
+    String? defCashAcc = await dbHelper.getAppSetting('def_vend_cash_acc');
+    String? defInVatAcc = await dbHelper.getAppSetting('def_vend_invat_acc');
+    String? defWhtAcc = await dbHelper.getAppSetting('def_vend_wht_acc');
+    String defWhtType = await dbHelper.getAppSetting('def_vend_wht_type') ?? '3% WHT';
+
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Vendor Defaults Setup'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _coaDropdown('Default Purchase / Expense Account', defExpAcc, (v) => setDialogState(() => defExpAcc = v)),
+                const SizedBox(height: 8),
+                _coaDropdown('Default Accounts Payable (AP)', defApAcc, (v) => setDialogState(() => defApAcc = v)),
+                const SizedBox(height: 8),
+                _coaDropdown('Default Cash / Bank Account', defCashAcc, (v) => setDialogState(() => defCashAcc = v)),
+                const SizedBox(height: 8),
+                _coaDropdown('Default Input VAT Account', defInVatAcc, (v) => setDialogState(() => defInVatAcc = v)),
+                const SizedBox(height: 8),
+                _coaDropdown('Default WHT Payable Account', defWhtAcc, (v) => setDialogState(() => defWhtAcc = v)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: defWhtType,
+                  decoration: const InputDecoration(labelText: 'Default WHT Rate Type', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: '3% WHT', child: Text('3% WHT (Licensed & TIN)')),
+                    DropdownMenuItem(value: '30% WHT', child: Text('30% WHT (No License/TIN)')),
+                    DropdownMenuItem(value: '2% WHT', child: Text('2% WHT')),
+                    DropdownMenuItem(value: 'No WHT (0%)', child: Text('No WHT (0%)')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => defWhtType = v);
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                        ElevatedButton(
+              onPressed: () async {
+                if (defExpAcc != null) await dbHelper.setAppSetting('def_vend_exp_acc', defExpAcc!);
+                if (defApAcc != null) await dbHelper.setAppSetting('def_vend_ap_acc', defApAcc!);
+                if (defCashAcc != null) await dbHelper.setAppSetting('def_vend_cash_acc', defCashAcc!);
+                if (defInVatAcc != null) await dbHelper.setAppSetting('def_vend_invat_acc', defInVatAcc!);
+                if (defWhtAcc != null) await dbHelper.setAppSetting('def_vend_wht_acc', defWhtAcc!);
+                await dbHelper.setAppSetting('def_vend_wht_type', defWhtType);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Vendor Defaults Saved!')));
+              },
+              child: const Text('Save Defaults'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _coaDropdown(String label, String? currentVal, ValueChanged<String?> onChanged) {
+    return DropdownButtonFormField<String>(
+      value: accounts.any((a) => a['account_id'].toString() == currentVal) ? currentVal : null,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+      items: accounts.map((a) {
+        final id = a['account_id'].toString();
+        return DropdownMenuItem<String>(
+          value: id,
+          child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+        );
+      }).toList(),
+      onChanged: onChanged,
+    );
+  }
+
   void _showAddPartyDialog(String partyType) {
     final codeCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
     final tinCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
     final addrCtrl = TextEditingController();
     final limitCtrl = TextEditingController(text: '0');
     bool hasLicense = true;
@@ -358,62 +530,47 @@ class _MaintainScreenState extends State<MaintainScreen>
               children: [
                 TextField(
                   controller: codeCtrl,
-                  decoration: InputDecoration(
-                    labelText: '$partyType ID / Code',
-                    border: const OutlineInputBorder(),
-                  ),
+                  decoration: InputDecoration(labelText: '$partyType ID / Code', border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: nameCtrl,
-                  decoration: InputDecoration(
-                    labelText: '$partyType Name',
-                    border: const OutlineInputBorder(),
-                  ),
+                  decoration: InputDecoration(labelText: '$partyType Name', border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: tinCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'TIN Number (10 Digits)',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'TIN Number (10 Digits)', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: phoneCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Phone Number',
-                    border: OutlineInputBorder(),
-                  ),
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Phone Number', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(labelText: 'Email Address', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: addrCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Address / City',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'Address / City', border: OutlineInputBorder()),
                 ),
                 if (partyType == 'Customer') ...[
                   const SizedBox(height: 8),
                   TextField(
                     controller: limitCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Credit Limit (ETB)',
-                      border: OutlineInputBorder(),
-                    ),
+                    decoration: const InputDecoration(labelText: 'Credit Limit (ETB)', border: OutlineInputBorder()),
                   ),
                 ],
                 if (partyType == 'Vendor')
                   SwitchListTile(
                     title: const Text('Valid Trade License & TIN'),
-                    subtitle: Text(
-                      hasLicense
-                          ? '3% Withholding Tax applies'
-                          : '30% Withholding Tax applies',
-                    ),
+                    subtitle: Text(hasLicense ? '3% Withholding Tax applies' : '30% Withholding Tax applies'),
                     value: hasLicense,
                     onChanged: (v) => setDialogState(() => hasLicense = v),
                   ),
@@ -426,12 +583,15 @@ class _MaintainScreenState extends State<MaintainScreen>
               onPressed: () async {
                 if (nameCtrl.text.trim().isEmpty) return;
                 final db = await dbHelper.database;
+                final compId = await dbHelper.getActiveCompanyId();
                 await db.insert('parties', {
+                  'company_id': compId,
                   'type': partyType,
                   'party_code': codeCtrl.text.trim(),
                   'name': nameCtrl.text.trim(),
                   'tin': tinCtrl.text.trim(),
                   'phone': phoneCtrl.text.trim(),
+                  'email': emailCtrl.text.trim(),
                   'address': addrCtrl.text.trim(),
                   'credit_limit': double.tryParse(limitCtrl.text) ?? 0.0,
                   'has_license': hasLicense ? 1 : 0,
@@ -447,9 +607,8 @@ class _MaintainScreenState extends State<MaintainScreen>
       ),
     );
   }
-
-  // ===========================================================================
-  // TAB 4: INVENTORY & SERVICES (MEASUREMENTS DROPDOWN & SAVE FIX)
+    // ===========================================================================
+  // TAB 4: INVENTORY & SERVICES (AUTO COST OF SALE + REQUIRED GL ACCOUNTS)
   // ===========================================================================
   Widget _buildInventoryTab() {
     return Column(
@@ -475,6 +634,9 @@ class _MaintainScreenState extends State<MaintainScreen>
                   itemCount: items.length,
                   itemBuilder: (context, index) {
                     final item = items[index];
+                    final qty = (item['quantity_on_hand'] as num?)?.toDouble() ?? 0.0;
+                    final cost = (item['unit_cost'] as num?)?.toDouble() ?? 0.0;
+                    final totalVal = qty * cost;
                     return Card(
                       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                       child: ListTile(
@@ -487,7 +649,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         subtitle: Text(
-                          'On Hand: ${item['quantity_on_hand']} ${item['unit']} | Cost: ${fmt.format((item['unit_cost'] as num?)?.toDouble() ?? 0.0)} | Price: ${fmt.format((item['selling_price'] as num?)?.toDouble() ?? 0.0)} | VAT: ${item['vat_type']}',
+                          'Qty: $qty ${item['unit']} | Unit Cost: ${fmt.format(cost)} | Total Cost: ${fmt.format(totalVal)} | Price: ${fmt.format((item['selling_price'] as num?)?.toDouble() ?? 0.0)}',
                         ),
                         trailing: IconButton(
                           icon: const Icon(Icons.delete_outline, color: Colors.red),
@@ -512,151 +674,158 @@ class _MaintainScreenState extends State<MaintainScreen>
     final qtyCtrl = TextEditingController(text: '0');
     final costCtrl = TextEditingController(text: '0');
     final priceCtrl = TextEditingController(text: '0');
-    final salesAccCtrl = TextEditingController();
-    final invAccCtrl = TextEditingController();
-    final cogsAccCtrl = TextEditingController();
-        String selectedMeasurement = 'PCs';
+    String? salesAccId;
+    String? invAccId;
+    String? cogsAccId;
+    String selectedMeasurement = 'PCs';
     String vatType = '15% Standard';
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Add Inventory Item / Service'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: codeCtrl,
-                  decoration: const InputDecoration(labelText: 'Item Code / SKU', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Item / Service Name', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: selectedMeasurement,
-                        decoration: const InputDecoration(
-                          labelText: 'Measurements',
-                          border: OutlineInputBorder(),
+        builder: (ctx, setDialogState) {
+          final q = double.tryParse(qtyCtrl.text) ?? 0.0;
+          final c = double.tryParse(costCtrl.text) ?? 0.0;
+          final computedCostOfSale = q * c;
+
+          return AlertDialog(
+            title: const Text('Add Inventory Item / Service'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: codeCtrl,
+                    decoration: const InputDecoration(labelText: 'Item Code / SKU', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Item / Service Name', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: selectedMeasurement,
+                          decoration: const InputDecoration(labelText: 'Measurements', border: OutlineInputBorder()),
+                          items: const [
+                            DropdownMenuItem(value: 'Unit', child: Text('Unit')),
+                            DropdownMenuItem(value: 'PCs', child: Text('PCs')),
+                            DropdownMenuItem(value: 'Kg', child: Text('Kg')),
+                            DropdownMenuItem(value: 'Ltr', child: Text('Ltr')),
+                            DropdownMenuItem(value: 'Package', child: Text('Package')),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setDialogState(() => selectedMeasurement = v);
+                          },
                         ),
-                        items: const [
-                          DropdownMenuItem(value: 'Unit', child: Text('Unit')),
-                          DropdownMenuItem(value: 'PCs', child: Text('PCs')),
-                          DropdownMenuItem(value: 'Kg', child: Text('Kg')),
-                          DropdownMenuItem(value: 'Ltr', child: Text('Ltr')),
-                          DropdownMenuItem(value: 'Package', child: Text('Package')),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setDialogState(() => selectedMeasurement = v);
-                        },
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: qtyCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Opening Qty', border: OutlineInputBorder()),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: qtyCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onChanged: (_) => setDialogState(() {}),
+                          decoration: const InputDecoration(labelText: 'Opening Qty', border: OutlineInputBorder()),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: costCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Unit Cost (ETB)', border: OutlineInputBorder()),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: costCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onChanged: (_) => setDialogState(() {}),
+                          decoration: const InputDecoration(labelText: 'Unit Cost (ETB)', border: OutlineInputBorder()),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: priceCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Selling Price', border: OutlineInputBorder()),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: priceCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(labelText: 'Selling Price', border: OutlineInputBorder()),
+                        ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFFCBD5E1)),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: vatType,
-                  decoration: const InputDecoration(labelText: 'VAT Category', border: OutlineInputBorder()),
-                  items: const [
-                    DropdownMenuItem(value: '15% Standard', child: Text('15% Standard')),
-                    DropdownMenuItem(value: '0% Zero-Rated', child: Text('0% Zero-Rated')),
-                    DropdownMenuItem(value: 'Exempt', child: Text('Exempt')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setDialogState(() => vatType = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: salesAccCtrl,
-                  decoration: const InputDecoration(labelText: 'GL Sales Account ID (Optional)', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: invAccCtrl,
-                  decoration: const InputDecoration(labelText: 'GL Inventory Account ID (Optional)', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: cogsAccCtrl,
-                  decoration: const InputDecoration(labelText: 'GL COGS Account ID (Optional)', border: OutlineInputBorder()),
-                ),
-              ],
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Cost of Sale (Unit Cost × Opening Qty):', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                        Text('${fmt.format(computedCostOfSale)} ETB', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: vatType,
+                    decoration: const InputDecoration(labelText: 'VAT Category', border: OutlineInputBorder()),
+                    items: const [
+                      DropdownMenuItem(value: '15% Standard', child: Text('15% Standard')),
+                      DropdownMenuItem(value: '0% Zero-Rated', child: Text('0% Zero-Rated')),
+                      DropdownMenuItem(value: 'Exempt', child: Text('Exempt')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => vatType = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  _coaDropdown('GL Sales Account', salesAccId, (v) => setDialogState(() => salesAccId = v)),
+                  const SizedBox(height: 8),
+                  _coaDropdown('GL Inventory Account', invAccId, (v) => setDialogState(() => invAccId = v)),
+                  const SizedBox(height: 8),
+                  _coaDropdown('GL COGS Account', cogsAccId, (v) => setDialogState(() => cogsAccId = v)),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Please enter Item / Service Name.')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: () async {
+                  if (nameCtrl.text.trim().isEmpty) return;
+                  await dbHelper.saveInventoryItem({
+                    'item_code': codeCtrl.text.trim(),
+                    'item_name': nameCtrl.text.trim(),
+                    'unit': selectedMeasurement,
+                    'quantity_on_hand': double.tryParse(qtyCtrl.text) ?? 0.0,
+                    'unit_cost': double.tryParse(costCtrl.text) ?? 0.0,
+                    'selling_price': double.tryParse(priceCtrl.text) ?? 0.0,
+                    'vat_type': vatType,
+                    'sales_account_id': salesAccId ?? '',
+                    'inventory_account_id': invAccId ?? '',
+                    'cogs_account_id': cogsAccId ?? '',
+                  });
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  await _loadAll();
+                  if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Inventory Item Saved Successfully!')),
                   );
-                  return;
-                }
-                await dbHelper.saveInventoryItem({
-                  'item_code': codeCtrl.text.trim(),
-                  'item_name': nameCtrl.text.trim(),
-                  'unit': selectedMeasurement,
-                  'quantity_on_hand': double.tryParse(qtyCtrl.text) ?? 0.0,
-                  'unit_cost': double.tryParse(costCtrl.text) ?? 0.0,
-                  'selling_price': double.tryParse(priceCtrl.text) ?? 0.0,
-                  'vat_type': vatType,
-                  'sales_account_id': salesAccCtrl.text.trim(),
-                  'inventory_account_id': invAccCtrl.text.trim(),
-                  'cogs_account_id': cogsAccCtrl.text.trim(),
-                });
-                if (ctx.mounted) Navigator.pop(ctx);
-                await _loadAll();
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Inventory Item Saved Successfully!')),
-                );
-              },
-              child: const Text('Save Item'),
-            ),
-          ],
-        ),
+                },
+                child: const Text('Save Item'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
     // ===========================================================================
-  // TAB 5: EMPLOYEES (HIRING DATE & EMERGENCY CONTACT)
+  // TAB 5: EMPLOYEES (3 ETHIOPIAN ALLOWANCE DROPDOWNS + OTHER AMOUNT / BONUS)
   // ===========================================================================
   Widget _buildEmployeesTab() {
     return Column(
@@ -695,7 +864,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         subtitle: Text(
-                          'TIN: ${e['tin'] ?? 'N/A'} | Hired: ${e['hiring_date'] ?? '-'} | Basic: ${fmt.format((e['basic_salary'] as num?)?.toDouble() ?? 0.0)} | ${isPerm ? 'Permanent' : 'Contract'}\nEmergency: ${e['emergency_name'] ?? '-'} (${e['emergency_phone'] ?? '-'})',
+                          'TIN: ${e['tin'] ?? 'N/A'} | Basic: ${fmt.format((e['basic_salary'] as num?)?.toDouble() ?? 0.0)} | ${isPerm ? 'Permanent' : 'Contract'}\nHired: ${e['hiring_date'] ?? '-'} | Emergency: ${e['emergency_name'] ?? '-'} (${e['emergency_phone'] ?? '-'})',
                         ),
                         isThreeLine: true,
                         trailing: IconButton(
@@ -724,8 +893,17 @@ class _MaintainScreenState extends State<MaintainScreen>
     final emergNameCtrl = TextEditingController();
     final emergPhoneCtrl = TextEditingController();
     final salaryCtrl = TextEditingController(text: '0');
+
+    String taxAllowType = 'Position Allowance';
     final taxAllowCtrl = TextEditingController(text: '0');
+
+    String nonTaxAllowType = 'Transportation Allowance';
     final nonTaxAllowCtrl = TextEditingController(text: '0');
+
+    String otherNonTaxType = 'Medical Allowance';
+    final otherNonTaxCtrl = TextEditingController(text: '0');
+
+    final otherAmountCtrl = TextEditingController(text: '0');
     bool isPermanent = true;
 
     showDialog(
@@ -780,38 +958,78 @@ class _MaintainScreenState extends State<MaintainScreen>
                 const SizedBox(height: 8),
                 TextField(
                   controller: emergNameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Emergency Contact Name',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'Emergency Contact Name', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: emergPhoneCtrl,
                   keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'Emergency Contact Phone No.',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'Emergency Contact Phone No.', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: salaryCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Basic Monthly Salary (ETB)', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'Monthly Basic Salary (ETB)', border: OutlineInputBorder()),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
+                // 1. Taxable Allowance Dropdown + Amount
+                DropdownButtonFormField<String>(
+                  value: taxAllowType,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: '1. Taxable Allowance Type', border: OutlineInputBorder()),
+                  items: ethiopianAllowances.map((a) => DropdownMenuItem(value: a, child: Text(a))).toList(),
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => taxAllowType = v);
+                  },
+                ),
+                const SizedBox(height: 6),
                 TextField(
                   controller: taxAllowCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Taxable Allowance (ETB)', border: OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: '$taxAllowType Amount (ETB)', border: const OutlineInputBorder()),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
+                // 2. Non-Taxable Allowance Dropdown + Amount
+                DropdownButtonFormField<String>(
+                  value: nonTaxAllowType,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: '2. Non-Taxable Allowance Type', border: OutlineInputBorder()),
+                  items: ethiopianAllowances.map((a) => DropdownMenuItem(value: a, child: Text(a))).toList(),
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => nonTaxAllowType = v);
+                  },
+                ),
+                const SizedBox(height: 6),
                 TextField(
                   controller: nonTaxAllowCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Non-Taxable Transport Allowance', border: OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: '$nonTaxAllowType Amount (ETB)', border: const OutlineInputBorder()),
                 ),
+                const SizedBox(height: 10),
+                // 3. Other Non-Taxable Allowance Dropdown + Amount
+                DropdownButtonFormField<String>(
+                  value: otherNonTaxType,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: '3. Other Non-Taxable Allowance Type', border: OutlineInputBorder()),
+                  items: ethiopianAllowances.map((a) => DropdownMenuItem(value: a, child: Text(a))).toList(),
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => otherNonTaxType = v);
+                  },
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: otherNonTaxCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(labelText: '$otherNonTaxType Amount (ETB)', border: const OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                // 4. Other Amount (Bonus / Other Income)
+                TextField(
+                  controller: otherAmountCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Other Amount / Bonus (ETB)', border: OutlineInputBorder()),
+                                  ),
                 SwitchListTile(
                   title: const Text('Permanent Employee'),
                   subtitle: const Text('Applies 7% Employee & 11% Employer Pension'),
@@ -827,7 +1045,9 @@ class _MaintainScreenState extends State<MaintainScreen>
               onPressed: () async {
                 if (nameCtrl.text.trim().isEmpty) return;
                 final db = await dbHelper.database;
+                final compId = await dbHelper.getActiveCompanyId();
                 await db.insert('employees', {
+                  'company_id': compId,
                   'emp_code': codeCtrl.text.trim(),
                   'full_name': nameCtrl.text.trim(),
                   'tin': tinCtrl.text.trim(),
@@ -836,8 +1056,13 @@ class _MaintainScreenState extends State<MaintainScreen>
                   'emergency_name': emergNameCtrl.text.trim(),
                   'emergency_phone': emergPhoneCtrl.text.trim(),
                   'basic_salary': double.tryParse(salaryCtrl.text) ?? 0.0,
+                  'taxable_allowance_type': taxAllowType,
                   'taxable_allowance': double.tryParse(taxAllowCtrl.text) ?? 0.0,
+                  'non_taxable_allowance_type': nonTaxAllowType,
                   'non_taxable_allowance': double.tryParse(nonTaxAllowCtrl.text) ?? 0.0,
+                  'other_non_taxable_type': otherNonTaxType,
+                  'other_non_taxable_allowance': double.tryParse(otherNonTaxCtrl.text) ?? 0.0,
+                  'other_amount': double.tryParse(otherAmountCtrl.text) ?? 0.0,
                   'is_permanent': isPermanent ? 1 : 0,
                 });
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -850,8 +1075,9 @@ class _MaintainScreenState extends State<MaintainScreen>
       ),
     );
   }
-    // ===========================================================================
-  // TAB 6: FIXED ASSETS (LINKED WITH CHART OF ACCOUNTS + SAVE FIX)
+
+  // ===========================================================================
+  // TAB 6: FIXED ASSETS (LINKED WITH CHART OF ACCOUNTS)
   // ===========================================================================
   Widget _buildAssetsTab() {
     return Column(
@@ -908,9 +1134,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                                 ),
                               ],
                             ),
-                            Text(
-                              'Cost: ${fmt.format(cost)} | Accum. Dep: ${fmt.format(accum)} | Net Book Value: ${fmt.format(nbv)}',
-                            ),
+                            Text('Cost: ${fmt.format(cost)} | Accum. Dep: ${fmt.format(accum)} | Net Book Value: ${fmt.format(nbv)}'),
                             const SizedBox(height: 8),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.end,
@@ -957,13 +1181,7 @@ class _MaintainScreenState extends State<MaintainScreen>
         : '1590';
 
     final db = await dbHelper.database;
-    await db.update(
-      'fixed_assets',
-      {'accumulated_depreciation': accum + depAmount},
-      where: 'id = ?',
-      whereArgs: [asset['id']],
-    );
-
+    await db.update('fixed_assets', {'accumulated_depreciation': accum + depAmount}, where: 'id = ?', whereArgs: [asset['id']]);
     await dbHelper.postJournalLine(
       date: today,
       referenceNo: 'DEP-${asset['asset_code'] ?? asset['id']}',
@@ -1015,44 +1233,25 @@ class _MaintainScreenState extends State<MaintainScreen>
                 DropdownButtonFormField<String>(
                   value: selectedAssetAccountId,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Select Asset from Chart of Accounts',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'Select Asset from Chart of Accounts', border: OutlineInputBorder()),
                   items: assetDropdownSource.map((a) {
                     final id = a['account_id'].toString();
-                    final name = a['account_name'].toString();
-                    return DropdownMenuItem<String>(
-                      value: id,
-                      child: Text('$id - $name', overflow: TextOverflow.ellipsis),
-                    );
+                    return DropdownMenuItem<String>(value: id, child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis));
                   }).toList(),
                   onChanged: (val) {
                     if (val == null) return;
                     final matched = accounts.firstWhere((a) => a['account_id'].toString() == val);
                     setDialogState(() {
                       selectedAssetAccountId = val;
-                      codeCtrl.text = matched['account_id'].toString();
+                                            codeCtrl.text = matched['account_id'].toString();
                       nameCtrl.text = matched['account_name'].toString();
                     });
                   },
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: codeCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Asset ID (Linked from Chart of Accounts)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
+                TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'Asset ID', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Asset Name (Linked from Chart of Accounts)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Asset Name', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
                 TextField(
                   controller: costCtrl,
@@ -1064,12 +1263,12 @@ class _MaintainScreenState extends State<MaintainScreen>
                   value: rate,
                   decoration: const InputDecoration(labelText: 'Tax Depreciation Rate', border: OutlineInputBorder()),
                   items: const [
-                    DropdownMenuItem(value: 25.0, child: Text('25% - Computers, Software & Data Equipment')),
-                    DropdownMenuItem(value: 20.0, child: Text('20% - Vehicles, Machinery & Furniture')),
-                    DropdownMenuItem(value: 15.0, child: Text('15% - Special Industrial Equipment')),
-                                        DropdownMenuItem(value: 10.0, child: Text('10% - Intangible Assets')),
-                    DropdownMenuItem(value: 5.0, child: Text('5% - Buildings & Constructions')),
-                    DropdownMenuItem(value: 0.0, child: Text('0% - Land (Non-Depreciable)')),
+                    DropdownMenuItem<double>(value: 25.0, child: Text('25% - Computers & Software')),
+                    DropdownMenuItem<double>(value: 20.0, child: Text('20% - Vehicles, Machinery & Furniture')),
+                    DropdownMenuItem<double>(value: 15.0, child: Text('15% - Special Industrial Equipment')),
+                    DropdownMenuItem<double>(value: 10.0, child: Text('10% - Intangible Assets')),
+                    DropdownMenuItem<double>(value: 5.0, child: Text('5% - Buildings & Constructions')),
+                    DropdownMenuItem<double>(value: 0.0, child: Text('0% - Land (Non-Depreciable)')),
                   ],
                   onChanged: (v) {
                     if (v != null) setDialogState(() => rate = v);
@@ -1086,50 +1285,14 @@ class _MaintainScreenState extends State<MaintainScreen>
                       firstDate: DateTime(1990),
                       lastDate: DateTime(2050),
                     );
-                    if (picked != null) {
-                      setDialogState(() => dateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
-                    }
+                    if (picked != null) setDialogState(() => dateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
                   },
-                  decoration: const InputDecoration(
-                    labelText: 'Purchase Date',
-                    border: OutlineInputBorder(),
-                    suffixIcon: Icon(Icons.calendar_month),
-                  ),
+                  decoration: const InputDecoration(labelText: 'Purchase Date', border: OutlineInputBorder(), suffixIcon: Icon(Icons.calendar_month)),
                 ),
                 const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: selectedExpAccountId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Depreciation Expense Account (Optional)',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: accounts.map((a) {
-                    final id = a['account_id'].toString();
-                    return DropdownMenuItem<String>(
-                      value: id,
-                      child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis),
-                    );
-                  }).toList(),
-                  onChanged: (v) => setDialogState(() => selectedExpAccountId = v),
-                ),
+                _coaDropdown('Depreciation Expense Account', selectedExpAccountId, (v) => setDialogState(() => selectedExpAccountId = v)),
                 const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: selectedAccumAccountId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Accumulated Depreciation Account (Optional)',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: accounts.map((a) {
-                    final id = a['account_id'].toString();
-                    return DropdownMenuItem<String>(
-                      value: id,
-                      child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis),
-                    );
-                  }).toList(),
-                  onChanged: (v) => setDialogState(() => selectedAccumAccountId = v),
-                ),
+                _coaDropdown('Accumulated Depreciation Account', selectedAccumAccountId, (v) => setDialogState(() => selectedAccumAccountId = v)),
               ],
             ),
           ),
@@ -1137,12 +1300,7 @@ class _MaintainScreenState extends State<MaintainScreen>
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
               onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Please select or enter Asset Name.')),
-                  );
-                  return;
-                }
+                if (nameCtrl.text.trim().isEmpty) return;
                 await dbHelper.saveFixedAsset({
                   'asset_code': codeCtrl.text.trim(),
                   'asset_name': nameCtrl.text.trim(),
@@ -1157,9 +1315,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                 if (ctx.mounted) Navigator.pop(ctx);
                 await _loadAll();
                 if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Fixed Asset Saved Successfully!')),
-                );
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Fixed Asset Saved Successfully!')));
               },
               child: const Text('Save Asset'),
             ),
