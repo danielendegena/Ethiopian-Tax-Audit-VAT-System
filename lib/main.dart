@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -10,8 +12,6 @@ import 'purchases_screen.dart';
 import 'payroll_screen.dart';
 import 'accounting_tasks_screen.dart';
 import 'reports_screen.dart';
-import 'dart:math';
-import 'package:flutter/services.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,6 +43,7 @@ class EthiopianAccountingApp extends StatelessWidget {
     );
   }
 }
+
 class LicenseStartupGate extends StatelessWidget {
   const LicenseStartupGate({super.key});
 
@@ -63,7 +64,6 @@ class LicenseStartupGate extends StatelessWidget {
       if (exp != null && !DateTime.now().isAfter(exp.add(const Duration(days: 1)))) {
         return {'valid': true, 'expired': false, 'deviceId': deviceId, 'cycle': cycle};
       }
-      // 1 ዓመት ሲሞላው ወደ አዲስ ባለ 6-አኃዝ ቁጥር ይቀየራል
       if (await db.getAppSetting('rotated_$expiryStr') != 'yes') {
         deviceId = (100000 + Random.secure().nextInt(900000)).toString();
         await db.setAppSetting('device_id', deviceId);
@@ -116,7 +116,7 @@ class _SimpleActivationPageState extends State<_SimpleActivationPage> {
       if (!mounted) return;
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const SecurityGateScreen()));
     } else {
-      setState(() => _err = 'Invalid Code');
+      setState(() => _err = 'Invalid Activation / Renewal Code');
     }
   }
 
@@ -128,13 +128,17 @@ class _SimpleActivationPageState extends State<_SimpleActivationPage> {
         child: Card(
           margin: const EdgeInsets.all(24),
           child: Container(
-            width: 380,
+            width: 390,
             padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(widget.isRenew ? '1-Year Renewal (Year ${widget.cycle})' : '1-Year Activation',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+                Icon(widget.isRenew ? Icons.update : Icons.verified_user, size: 52, color: const Color(0xFF17365D)),
+                const SizedBox(height: 10),
+                Text(
+                  widget.isRenew ? '1-Year Renewal (Year ${widget.cycle})' : '1-Year Software Activation',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
+                ),
                 const SizedBox(height: 12),
                 SelectableText('Device Code: ${widget.deviceId}',
                     style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
@@ -154,7 +158,15 @@ class _SimpleActivationPageState extends State<_SimpleActivationPage> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                ElevatedButton(onPressed: _submit, child: const Text('ACTIVATE / RENEW (1 YEAR)')),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF17365D), foregroundColor: Colors.white),
+                    onPressed: _submit,
+                    child: const Text('ACTIVATE / RENEW (1 YEAR)'),
+                  ),
+                ),
               ],
             ),
           ),
@@ -163,6 +175,7 @@ class _SimpleActivationPageState extends State<_SimpleActivationPage> {
     );
   }
 }
+
 class SecurityGateScreen extends StatefulWidget {
   const SecurityGateScreen({super.key});
 
@@ -252,15 +265,14 @@ class MainAccountingDashboard extends StatefulWidget {
 }
 
 class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
-  final DatabaseHelper dbHelper = DatabaseHelper.instance;
+    final DatabaseHelper dbHelper = DatabaseHelper.instance;
   final NumberFormat fmt = NumberFormat('#,##0.00');
 
   String selectedNavCenter = 'Customers & Sales';
   bool isFullScreenCompact = false;
   Map<String, dynamic>? companyProfile;
+  List<Map<String, dynamic>> allCompanies = [];
   int accountCount = 0;
-  int customerCount = 0;
-  int vendorCount = 0;
   int employeeCount = 0;
   double totalSales = 0.0;
   double totalPurchases = 0.0;
@@ -273,20 +285,25 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
 
   Future<void> _refreshDashboardStats() async {
     final db = await dbHelper.database;
+    final compId = await dbHelper.getActiveCompanyId();
     final comp = await dbHelper.getCompanyProfile();
+    final companies = await dbHelper.getAllCompanies();
     final accs = await dbHelper.getChartOfAccounts();
-    final custs = await db.query('parties', where: "type = 'Customer'");
-    final vends = await db.query('parties', where: "type = 'Vendor'");
-    final emps = await db.query('employees');
-    final sales = await db.rawQuery("SELECT COALESCE(SUM(net_amount), 0) AS s FROM source_documents WHERE doc_type = 'Sales Invoice'");
-    final purch = await db.rawQuery("SELECT COALESCE(SUM(net_amount), 0) AS p FROM source_documents WHERE doc_type = 'Purchase Bill'");
+    final emps = await db.query('employees', where: 'company_id = ?', whereArgs: [compId]);
+    final sales = await db.rawQuery(
+      "SELECT COALESCE(SUM(net_amount), 0) AS s FROM source_documents WHERE company_id = ? AND doc_type = 'Sales Invoice'",
+      [compId],
+    );
+    final purch = await db.rawQuery(
+      "SELECT COALESCE(SUM(net_amount), 0) AS p FROM source_documents WHERE company_id = ? AND doc_type = 'Purchase Bill'",
+      [compId],
+    );
 
     if (!mounted) return;
     setState(() {
       companyProfile = comp;
+      allCompanies = companies;
       accountCount = accs.length;
-      customerCount = custs.length;
-      vendorCount = vends.length;
       employeeCount = emps.length;
       totalSales = (sales.first['s'] as num).toDouble();
       totalPurchases = (purch.first['p'] as num).toDouble();
@@ -319,9 +336,14 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Switch Company (${allCompanies.length})',
+            icon: const Icon(Icons.swap_horiz),
+            onPressed: _showSwitchCompanyDialog,
+          ),
+          IconButton(
             tooltip: 'Company Setup',
             icon: const Icon(Icons.business),
-            onPressed: _showCompanySetupDialog,
+            onPressed: () => _showCompanySetupDialog(isAddNew: false),
           ),
           IconButton(
             tooltip: 'Refresh Dashboard',
@@ -372,95 +394,101 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
         child: Row(
           children: [
             _topMenuButton('File', [
-              const PopupMenuItem(value: 'company', child: Text('Company Information & Tax Category')),
-              const PopupMenuItem(value: 'fiscal', child: Text('Fiscal Year & Period Setup')),
-              const PopupMenuItem(value: 'backup', child: Text('Backup Database to Documents')),
-              const PopupMenuItem(value: 'lock', child: Text('Lock / Switch User')),
+              const PopupMenuItem<String>(value: 'add_company', child: Text('Add New Company')),
+              const PopupMenuItem<String>(value: 'open_company', child: Text('Open Existing Company')),
+              const PopupMenuItem<String>(value: 'company', child: Text('Edit Active Company Information & Tax')),
+              const PopupMenuItem<String>(value: 'backup', child: Text('Backup Database to Documents')),
+              const PopupMenuItem<String>(value: 'lock', child: Text('Lock / Switch User')),
             ], (v) {
-              if (v == 'company' || v == 'fiscal') _showCompanySetupDialog();
+              if (v == 'add_company') _showCompanySetupDialog(isAddNew: true);
+              if (v == 'open_company') _showSwitchCompanyDialog();
+              if (v == 'company') _showCompanySetupDialog(isAddNew: false);
               if (v == 'backup') _backupDatabaseFile();
               if (v == 'lock') {
                 Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const SecurityGateScreen()));
               }
             }),
             _topMenuButton('Edit', [
-              const PopupMenuItem(value: 'refresh', child: Text('Refresh All Balances & Ledgers')),
-              const PopupMenuItem(value: 'password', child: Text('Change Security Password')),
+              const PopupMenuItem<String>(value: 'refresh', child: Text('Refresh All Balances & Ledgers')),
+              const PopupMenuItem<String>(value: 'password', child: Text('Change Security Password')),
             ], (v) {
               if (v == 'refresh') _refreshDashboardStats();
               if (v == 'password') _showChangePasswordDialog();
             }),
             _topMenuButton('Lists', [
-              const PopupMenuItem(value: 'coa', child: Text('Chart of Accounts List')),
-              const PopupMenuItem(value: 'cust', child: Text('Customers List')),
-              const PopupMenuItem(value: 'vend', child: Text('Vendors List')),
-              const PopupMenuItem(value: 'inv', child: Text('Inventory & Services List')),
-              const PopupMenuItem(value: 'emp', child: Text('Employees List')),
-            ], (_) => _openScreen(const MaintainScreen())),
+              const PopupMenuItem<String>(value: '0', child: Text('Chart of Accounts List')),
+              const PopupMenuItem<String>(value: '1', child: Text('Customers List')),
+              const PopupMenuItem<String>(value: '2', child: Text('Vendors List')),
+              const PopupMenuItem<String>(value: '3', child: Text('Inventory & Services List')),
+              const PopupMenuItem<String>(value: '4', child: Text('Employees List')),
+              const PopupMenuItem<String>(value: '5', child: Text('Fixed Assets List')),
+            ], (v) => _openScreen(MaintainScreen(initialTabIndex: int.tryParse(v) ?? 0))),
             _topMenuButton('Maintain', [
-              const PopupMenuItem(value: 'coa', child: Text('Chart of Accounts (Register Account ID)')),
-              const PopupMenuItem(value: 'cust', child: Text('Customers')),
-              const PopupMenuItem(value: 'vend', child: Text('Vendors (3% / 30% WHT)')),
-              const PopupMenuItem(value: 'inv', child: Text('Inventory & Measurements')),
-              const PopupMenuItem(value: 'emp', child: Text('Employees (Hiring Date & Emergency)')),
-              const PopupMenuItem(value: 'asset', child: Text('Fixed Assets (Linked to COA)')),
-            ], (_) => _openScreen(const MaintainScreen())),
+              const PopupMenuItem<String>(value: '0', child: Text('Chart of Accounts')),
+              const PopupMenuItem<String>(value: '1', child: Text('Customers & Customer Defaults')),
+              const PopupMenuItem<String>(value: '2', child: Text('Vendors & Vendor Defaults')),
+              const PopupMenuItem<String>(value: '3', child: Text('Inventory & Services')),
+              const PopupMenuItem<String>(value: '4', child: Text('Employees (3 Allowances + Bonus)')),
+              const PopupMenuItem<String>(value: '5', child: Text('Fixed Assets (Linked to COA)')),
+            ], (v) => _openScreen(MaintainScreen(initialTabIndex: int.tryParse(v) ?? 0))),
             _topMenuButton('Tasks', [
-              const PopupMenuItem(value: 'sale', child: Text('Sales / Invoicing')),
-              const PopupMenuItem(value: 'receipt', child: Text('Receive Money (Customer Receipts)')),
-              const PopupMenuItem(value: 'purch', child: Text('Purchases / Receive Inventory')),
-              const PopupMenuItem(value: 'pay', child: Text('Pay Bills (Vendor Payments)')),
-              const PopupMenuItem(value: 'payroll', child: Text('Payroll Registration Sheet')),
-              const PopupMenuItem(value: 'journal', child: Text('General Journal Entry')),
-              const PopupMenuItem(value: 'recon', child: Text('Bank Reconciliation')),
+              const PopupMenuItem<String>(value: 'sale_order', child: Text('Sales Orders')),
+              const PopupMenuItem<String>(value: 'sale', child: Text('Sales / Invoicing (On Cash & Credit)')),
+              const PopupMenuItem<String>(value: 'receipt', child: Text('Receipt (Receive Money)')),
+              const PopupMenuItem<String>(value: 'purch_order', child: Text('Purchase Orders')),
+              const PopupMenuItem<String>(value: 'purch', child: Text('Purchases / Bills (On Cash & Credit)')),
+              const PopupMenuItem<String>(value: 'pay', child: Text('Payment (Pay Bills)')),
+              const PopupMenuItem<String>(value: 'payroll', child: Text('Payroll Registration Sheet')),
+              const PopupMenuItem<String>(value: 'journal', child: Text('General Journal Entry')),
+              const PopupMenuItem<String>(value: 'recon', child: Text('Bank Reconciliation')),
             ], (v) {
-              if (v == 'sale' || v == 'receipt') _openScreen(const SalesScreen());
-              if (v == 'purch' || v == 'pay') _openScreen(const PurchaseScreen());
+              if (v == 'sale') _openScreen(const SalesScreen(initialTabIndex: 0));
+              if (v == 'sale_order') _openScreen(const SalesScreen(initialTabIndex: 1));
+              if (v == 'receipt') _openScreen(const SalesScreen(initialTabIndex: 2));
+              if (v == 'purch') _openScreen(const PurchaseScreen(initialTabIndex: 0));
+              if (v == 'purch_order') _openScreen(const PurchaseScreen(initialTabIndex: 1));
+              if (v == 'pay') _openScreen(const PurchaseScreen(initialTabIndex: 2));
               if (v == 'payroll') _openScreen(const PayrollScreen());
               if (v == 'journal' || v == 'recon') _openScreen(const AccountingTasksScreen());
             }),
             _topMenuButton('Analysis', [
-              const PopupMenuItem(value: 'vat_audit', child: Text('VAT & WHT Audit Analysis')),
-              const PopupMenuItem(value: 'gen_audit', child: Text('General Financial Statement Audit')),
-              const PopupMenuItem(value: 'cashflow', child: Text('Cash Flow Analysis')),
-            ], (v) {
-              if (v == 'vat_audit') _openScreen(const ReportsScreen(initialReport: 'VAT & WHT Audit Report'));
-              if (v == 'gen_audit') _openScreen(const ReportsScreen(initialReport: 'General Audit Report'));
-              if (v == 'cashflow') _openScreen(const ReportsScreen(initialReport: 'Statement of Cash Flows'));
-            }),
+              const PopupMenuItem<String>(value: 'VAT & WHT Audit Report', child: Text('VAT & WHT Audit Analysis')),
+              const PopupMenuItem<String>(value: 'General Audit Report', child: Text('General Financial Statement Audit')),
+              const PopupMenuItem<String>(value: 'Statement of Cash Flows', child: Text('Cash Flow Analysis')),
+              const PopupMenuItem<String>(value: 'Trial Balance', child: Text('Trial Balance Analysis')),
+            ], (reportName) => _openScreen(ReportsScreen(initialReport: reportName))),
             _topMenuButton('Reports', [
-              const PopupMenuItem(value: 'VAT Declaration Report', child: Text('VAT Declaration Report')),
-              const PopupMenuItem(value: 'VAT Report', child: Text('VAT Report (Monthly / Annual / Multi-Year)')),
-              const PopupMenuItem(value: 'WHT Declaration Report', child: Text('WHT Declaration Report')),
-              const PopupMenuItem(value: 'WHT Report', child: Text('WHT Report')),
-              const PopupMenuItem(value: 'Income Tax & Pension Declaration Report', child: Text('Income Tax & Pension Declaration Report')),
-              const PopupMenuItem(value: 'VAT & WHT Audit Report', child: Text('VAT & WHT Audit Report')),
-              const PopupMenuItem(value: 'General Audit Report', child: Text('General Audit Report')),
-              const PopupMenuItem(value: 'Payroll Registration Sheet', child: Text('Payroll Registration Sheet')),
-              const PopupMenuItem(value: 'General Ledger Report', child: Text('General Ledger Report')),
-              const PopupMenuItem(value: 'Trial Balance', child: Text('Trial Balance')),
-              const PopupMenuItem(value: 'Comprehensive Income Statement', child: Text('Comprehensive Income Statement')),
-              const PopupMenuItem(value: 'Statement of Financial Position', child: Text('Statement of Financial Position')),
-              const PopupMenuItem(value: 'Statement of Cash Flows', child: Text('Statement of Cash Flows')),
-              const PopupMenuItem(value: 'Bank Reconciliation Report', child: Text('Bank Reconciliation Report')),
+              const PopupMenuItem<String>(value: 'VAT Declaration Report', child: Text('VAT Declaration Report')),
+              const PopupMenuItem<String>(value: 'VAT Report', child: Text('VAT Report (Monthly / Annual / Multi-Year)')),
+              const PopupMenuItem<String>(value: 'WHT Declaration Report', child: Text('WHT Declaration Report')),
+              const PopupMenuItem<String>(value: 'WHT Report', child: Text('WHT Report')),
+              const PopupMenuItem<String>(value: 'Income Tax & Pension Declaration Report', child: Text('Income Tax & Pension Declaration Report')),
+              const PopupMenuItem<String>(value: 'VAT & WHT Audit Report', child: Text('VAT & WHT Audit Report')),
+              const PopupMenuItem<String>(value: 'General Audit Report', child: Text('General Audit Report')),
+              const PopupMenuItem<String>(value: 'Payroll Registration Sheet', child: Text('Payroll Registration Sheet')),
+              const PopupMenuItem<String>(value: 'General Ledger Report', child: Text('General Ledger Report')),
+              const PopupMenuItem<String>(value: 'Trial Balance', child: Text('Trial Balance')),
+              const PopupMenuItem<String>(value: 'Comprehensive Income Statement', child: Text('Comprehensive Income Statement')),
+              const PopupMenuItem<String>(value: 'Statement of Financial Position', child: Text('Statement of Financial Position')),
+              const PopupMenuItem<String>(value: 'Statement of Cash Flows', child: Text('Statement of Cash Flows')),
+              const PopupMenuItem<String>(value: 'Bank Reconciliation Report', child: Text('Bank Reconciliation Report')),
             ], (reportName) => _openScreen(ReportsScreen(initialReport: reportName))),
             _topMenuButton('Services', [
-              const PopupMenuItem(value: 'tax_calc', child: Text('Ethiopian Tax Rates Summary (1341/2024 & 1395/2025)')),
-              const PopupMenuItem(value: 'backup', child: Text('Export Database Backup')),
+              const PopupMenuItem<String>(value: 'tax_calc', child: Text('Ethiopian Tax Rates Summary')),
+              const PopupMenuItem<String>(value: 'backup', child: Text('Export Database Backup')),
             ], (v) {
               if (v == 'tax_calc') _showTaxRatesInfoDialog();
               if (v == 'backup') _backupDatabaseFile();
             }),
-            // ALL WINDOW MENU ITEMS ACTIVE!
             _topMenuButton('Window', [
-              const PopupMenuItem(value: 'toggle_sidebar', child: Text('Toggle Navigation Sidebar (Expand / Restore)')),
-              const PopupMenuItem(value: 'nav_sales', child: Text('Switch Center: Customers & Sales')),
-              const PopupMenuItem(value: 'nav_purch', child: Text('Switch Center: Vendors & Purchases')),
-              const PopupMenuItem(value: 'nav_inv', child: Text('Switch Center: Inventory & Services')),
-              const PopupMenuItem(value: 'nav_payroll', child: Text('Switch Center: Employees & Payroll')),
-              const PopupMenuItem(value: 'nav_bank', child: Text('Switch Center: Banking & Reconciliation')),
-              const PopupMenuItem(value: 'nav_gl', child: Text('Switch Center: General Ledger & Audit')),
-              const PopupMenuItem(value: 'open_reports', child: Text('Open Reports Window')),
+                            const PopupMenuItem<String>(value: 'toggle_sidebar', child: Text('Toggle Navigation Sidebar (Expand / Restore)')),
+              const PopupMenuItem<String>(value: 'nav_sales', child: Text('Switch Center: Customers & Sales')),
+              const PopupMenuItem<String>(value: 'nav_purch', child: Text('Switch Center: Vendors & Purchases')),
+              const PopupMenuItem<String>(value: 'nav_inv', child: Text('Switch Center: Inventory & Services')),
+              const PopupMenuItem<String>(value: 'nav_payroll', child: Text('Switch Center: Employees & Payroll')),
+              const PopupMenuItem<String>(value: 'nav_bank', child: Text('Switch Center: Banking & Reconciliation')),
+              const PopupMenuItem<String>(value: 'nav_gl', child: Text('Switch Center: General Ledger & Audit')),
+              const PopupMenuItem<String>(value: 'open_reports', child: Text('Open Reports Window')),
             ], (v) {
               if (v == 'toggle_sidebar') {
                 setState(() => isFullScreenCompact = !isFullScreenCompact);
@@ -469,7 +497,7 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
               } else if (v == 'nav_purch') {
                 setState(() => selectedNavCenter = 'Vendors & Purchases');
               } else if (v == 'nav_inv') {
-                                setState(() => selectedNavCenter = 'Inventory & Services');
+                setState(() => selectedNavCenter = 'Inventory & Services');
               } else if (v == 'nav_payroll') {
                 setState(() => selectedNavCenter = 'Employees & Payroll');
               } else if (v == 'nav_bank') {
@@ -481,8 +509,7 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
               }
             }),
             _topMenuButton('Help', [
-              const PopupMenuItem(value: 'guide', child: Text('Accounting Workflow Guide')),
-              const PopupMenuItem(value: 'tax_rules', child: Text('Ethiopian Tax Compliance Guide')),
+              const PopupMenuItem<String>(value: 'guide', child: Text('Ethiopian Tax & Accounting Compliance Guide')),
             ], (_) => _showTaxRatesInfoDialog()),
           ],
         ),
@@ -563,7 +590,7 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
                   ),
                   onTap: () {
                     if (title == 'Company Setup') {
-                      _showCompanySetupDialog();
+                      _showCompanySetupDialog(isAddNew: false);
                     } else if (title == 'Reports & Audit') {
                       _openScreen(const ReportsScreen());
                     } else {
@@ -584,9 +611,9 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
       spacing: 12,
       runSpacing: 12,
       children: [
-        _kpiCard('Chart of Accounts', '$accountCount Accounts', Icons.account_tree, const Color(0xFF17365D), () => _openScreen(const MaintainScreen())),
-        _kpiCard('Total Sales (ETB)', fmt.format(totalSales), Icons.trending_up, const Color(0xFF087E6B), () => _openScreen(const SalesScreen())),
-        _kpiCard('Total Purchases (ETB)', fmt.format(totalPurchases), Icons.shopping_cart, Colors.indigo, () => _openScreen(const PurchaseScreen())),
+        _kpiCard('Chart of Accounts', '$accountCount Accounts', Icons.account_tree, const Color(0xFF17365D), () => _openScreen(const MaintainScreen(initialTabIndex: 0))),
+        _kpiCard('Total Sales (ETB)', fmt.format(totalSales), Icons.trending_up, const Color(0xFF087E6B), () => _openScreen(const SalesScreen(initialTabIndex: 0))),
+        _kpiCard('Total Purchases (ETB)', fmt.format(totalPurchases), Icons.shopping_cart, Colors.indigo, () => _openScreen(const PurchaseScreen(initialTabIndex: 0))),
         _kpiCard('Employees & Payroll', '$employeeCount Staff', Icons.badge, Colors.deepOrange.shade700, () => _openScreen(const PayrollScreen())),
       ],
     );
@@ -638,9 +665,11 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  '$selectedNavCenter — Process Workflow',
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
+                Expanded(
+                  child: Text(
+                    '$selectedNavCenter — Process Workflow',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
+                  ),
                 ),
                 ElevatedButton.icon(
                   onPressed: () => _openScreen(const ReportsScreen()),
@@ -661,44 +690,44 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
     switch (selectedNavCenter) {
       case 'Vendors & Purchases':
         return _workflowRow([
-          _workflowNode('1. Maintain Vendors', 'Register TIN & 3%/30% WHT', Icons.store, () => _openScreen(const MaintainScreen())),
-          _workflowNode('2. Purchase Bills', 'Input VAT & 3%/30% WHT + QR', Icons.shopping_cart, () => _openScreen(const PurchaseScreen())),
-          _workflowNode('3. Pay Bills (AP)', 'Settle Vendor Balances', Icons.payment, () => _openScreen(const PurchaseScreen())),
-          _workflowNode('4. WHT Declaration', 'Monthly 3% & 30% Report', Icons.description, () => _openScreen(const ReportsScreen(initialReport: 'WHT Declaration Report'))),
+          _workflowNode('1. Maintain Vendors', 'Email, TIN & Vendor Defaults', Icons.store, () => _openScreen(const MaintainScreen(initialTabIndex: 2))),
+          _workflowNode('2. Purchase Orders', 'Create Supplier Purchase Orders', Icons.assignment_add, () => _openScreen(const PurchaseScreen(initialTabIndex: 1))),
+          _workflowNode('3. Purchase Bills', 'On Cash / Credit + 3%/30% WHT', Icons.shopping_cart, () => _openScreen(const PurchaseScreen(initialTabIndex: 0))),
+          _workflowNode('4. Payment (Pay Bills)', 'Settle Vendor Balances', Icons.payment, () => _openScreen(const PurchaseScreen(initialTabIndex: 2))),
         ]);
       case 'Inventory & Services':
         return _workflowRow([
-          _workflowNode('1. Maintain Inventory', 'Unit/PCs/Kg/Ltr/Package', Icons.inventory_2, () => _openScreen(const MaintainScreen())),
-          _workflowNode('2. Receive Stock', 'Record Purchase Bills', Icons.add_shopping_cart, () => _openScreen(const PurchaseScreen())),
-          _workflowNode('3. Sell Items', 'Auto Stock Deduction', Icons.point_of_sale, () => _openScreen(const SalesScreen())),
-          _workflowNode('4. Fixed Assets', 'Linked to Chart of Accounts', Icons.business, () => _openScreen(const MaintainScreen())),
+          _workflowNode('1. Maintain Inventory', 'Cost of Sale & GL Accounts', Icons.inventory_2, () => _openScreen(const MaintainScreen(initialTabIndex: 3))),
+          _workflowNode('2. Receive Stock', 'Record Purchase Bills', Icons.add_shopping_cart, () => _openScreen(const PurchaseScreen(initialTabIndex: 0))),
+          _workflowNode('3. Sell Items', 'Auto COGS & Stock Deduction', Icons.point_of_sale, () => _openScreen(const SalesScreen(initialTabIndex: 0))),
+          _workflowNode('4. Fixed Assets', 'Linked to Chart of Accounts', Icons.business, () => _openScreen(const MaintainScreen(initialTabIndex: 5))),
         ]);
       case 'Employees & Payroll':
         return _workflowRow([
-          _workflowNode('1. Maintain Employees', 'Hiring Date & Emergency Contact', Icons.person_add, () => _openScreen(const MaintainScreen())),
-          _workflowNode('2. Payroll Sheet', 'Select All, OTE, EIT & 7% PC', Icons.table_chart, () => _openScreen(const PayrollScreen())),
-          _workflowNode('3. EIT & PC Declaration', 'Taxable Gross Salary Report', Icons.assignment_turned_in, () => _openScreen(const ReportsScreen(initialReport: 'Income Tax & Pension Declaration Report'))),
+          _workflowNode('1. Maintain Employees', '3 Ethiopian Allowances + Bonus', Icons.person_add, () => _openScreen(const MaintainScreen(initialTabIndex: 4))),
+          _workflowNode('2. Payroll Sheet', '15 Columns + Totals + 2 Dr/4 Cr', Icons.table_chart, () => _openScreen(const PayrollScreen())),
+          _workflowNode('3. EIT & PC Declaration', '7% & 11% Pension Report', Icons.assignment_turned_in, () => _openScreen(const ReportsScreen(initialReport: 'Income Tax & Pension Declaration Report'))),
         ]);
       case 'Banking':
         return _workflowRow([
-          _workflowNode('1. Receive Money', 'Customer Cash/Bank Receipts', Icons.payments, () => _openScreen(const SalesScreen())),
-          _workflowNode('2. Pay Bills', 'Vendor Disbursements', Icons.account_balance_wallet, () => _openScreen(const PurchaseScreen())),
+          _workflowNode('1. Receipt (Receive Money)', 'Customer Cash/Bank Receipts', Icons.payments, () => _openScreen(const SalesScreen(initialTabIndex: 2))),
+          _workflowNode('2. Payment (Pay Bills)', 'Vendor Disbursements', Icons.account_balance_wallet, () => _openScreen(const PurchaseScreen(initialTabIndex: 2))),
           _workflowNode('3. Bank Reconciliation', 'Statement vs Book + Adj. Journal', Icons.account_balance, () => _openScreen(const AccountingTasksScreen())),
           _workflowNode('4. Bank Recon Report', 'Reconciliation & Adjusting Entry', Icons.fact_check, () => _openScreen(const ReportsScreen(initialReport: 'Bank Reconciliation Report'))),
         ]);
       case 'General Ledger':
         return _workflowRow([
-          _workflowNode('1. Chart of Accounts', 'Register Account ID & Name', Icons.account_tree, () => _openScreen(const MaintainScreen())),
-          _workflowNode('2. General Journal', 'Clean Multi-Line Dr/Cr Entry', Icons.edit_note, () => _openScreen(const AccountingTasksScreen())),
+          _workflowNode('1. Chart of Accounts', '3 Equity Types + Dividend', Icons.account_tree, () => _openScreen(const MaintainScreen(initialTabIndex: 0))),
+          _workflowNode('2. General Journal', 'Multi-Line Dr/Cr Entry', Icons.edit_note, () => _openScreen(const AccountingTasksScreen())),
           _workflowNode('3. Trial Balance', '4-Column Account Balance', Icons.balance, () => _openScreen(const ReportsScreen(initialReport: 'Trial Balance'))),
-          _workflowNode('4. Financial Statements', 'Income Statement & SFP', Icons.assessment, () => _openScreen(const ReportsScreen(initialReport: 'Statement of Financial Position'))),
+          _workflowNode('4. Financial Statements', 'Income Statement (COGS) & SFP', Icons.assessment, () => _openScreen(const ReportsScreen(initialReport: 'Comprehensive Income Statement'))),
         ]);
       default:
         return _workflowRow([
-          _workflowNode('1. Maintain Customers', 'Customer TIN & Credit Limit', Icons.people, () => _openScreen(const MaintainScreen())),
-          _workflowNode('2. Sales / Invoicing', '15% VAT, WHT & QR Receipt', Icons.receipt_long, () => _openScreen(const SalesScreen())),
-          _workflowNode('3. Receive Money', 'Collect Open Invoices (AR)', Icons.payments, () => _openScreen(const SalesScreen())),
-          _workflowNode('4. VAT Declaration', 'Output & Input VAT Report', Icons.summarize, () => _openScreen(const ReportsScreen(initialReport: 'VAT Declaration Report'))),
+          _workflowNode('1. Maintain Customers', 'Email, TIN & Customer Defaults', Icons.people, () => _openScreen(const MaintainScreen(initialTabIndex: 1))),
+          _workflowNode('2. Sales Orders', 'Create Customer Sales Orders', Icons.assignment, () => _openScreen(const SalesScreen(initialTabIndex: 1))),
+          _workflowNode('3. Sales / Invoicing', 'On Cash / Credit + Auto COGS', Icons.receipt_long, () => _openScreen(const SalesScreen(initialTabIndex: 0))),
+          _workflowNode('4. Receipt (Receive Money)', 'Collect Open Invoices (AR)', Icons.payments, () => _openScreen(const SalesScreen(initialTabIndex: 2))),
         ]);
     }
   }
@@ -712,7 +741,7 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
     );
   }
 
-  Widget _workflowNode(String title, String subtitle, IconData icon, VoidCallback onTap) {
+    Widget _workflowNode(String title, String subtitle, IconData icon, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
@@ -724,7 +753,7 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: const Color(0xFFCBD5E1)),
         ),
-                child: Column(
+        child: Column(
           children: [
             CircleAvatar(
               radius: 24,
@@ -747,34 +776,106 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
         ),
       ),
     );
+    }
+    void _showSwitchCompanyDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Open Existing Company / Add New'),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (allCompanies.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('No companies registered yet. Click "Add New Company" below.'),
+                )
+              else
+                ...allCompanies.map((c) {
+                  final isCurrent = c['id'] == companyProfile?['id'];
+                  return ListTile(
+                    leading: Icon(
+                      isCurrent ? Icons.check_circle : Icons.business,
+                      color: isCurrent ? Colors.green : const Color(0xFF17365D),
+                    ),
+                    title: Text(c['name']?.toString() ?? 'Company', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text('TIN: ${c['tin'] ?? '-'} | ${c['entity_type'] ?? ''} | ${c['tax_category'] ?? ''}'),
+                    onTap: () async {
+                      await dbHelper.setActiveCompanyId(c['id'] as int);
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      await _refreshDashboardStats();
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Switched to: ${c['name']}')),
+                      );
+                    },
+                  );
+                }),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _showCompanySetupDialog(isAddNew: true);
+            },
+            icon: const Icon(Icons.add_business),
+            label: const Text('Add New Company'),
+          ),
+        ],
+      ),
+    );
   }
-    void _showCompanySetupDialog() {
-    final nameCtrl = TextEditingController(text: companyProfile?['name']?.toString() ?? '');
-    final tinCtrl = TextEditingController(text: companyProfile?['tin']?.toString() ?? '');
-    final vatNoCtrl = TextEditingController(text: companyProfile?['vat_number']?.toString() ?? '');
-    final addrCtrl = TextEditingController(text: companyProfile?['address']?.toString() ?? '');
-    final phoneCtrl = TextEditingController(text: companyProfile?['phone']?.toString() ?? '');
-    final fyCtrl = TextEditingController(text: companyProfile?['fiscal_year_start']?.toString() ?? '2026-07-08');
-    String taxCat = companyProfile?['tax_category']?.toString() ?? 'Category A';
-    String entityType = companyProfile?['entity_type']?.toString() ?? 'PLC';
+
+  void _showCompanySetupDialog({required bool isAddNew}) {
+    final nameCtrl = TextEditingController(text: isAddNew ? '' : (companyProfile?['name']?.toString() ?? ''));
+    final tinCtrl = TextEditingController(text: isAddNew ? '' : (companyProfile?['tin']?.toString() ?? ''));
+    final vatNoCtrl = TextEditingController(text: isAddNew ? '' : (companyProfile?['vat_number']?.toString() ?? ''));
+    final addrCtrl = TextEditingController(text: isAddNew ? '' : (companyProfile?['address']?.toString() ?? ''));
+    final phoneCtrl = TextEditingController(text: isAddNew ? '' : (companyProfile?['phone']?.toString() ?? ''));
+    final emailCtrl = TextEditingController(text: isAddNew ? '' : (companyProfile?['email']?.toString() ?? ''));
+    final fyCtrl = TextEditingController(text: isAddNew ? '2026-07-08' : (companyProfile?['fiscal_year_start']?.toString() ?? '2026-07-08'));
+    String taxCat = isAddNew ? 'Category A' : (companyProfile?['tax_category']?.toString() ?? 'Category A');
+
+    const entityOptions = [
+      'Sole Proprietorship',
+      'Private Limited Company (PLC)',
+      'Share Company (S.C.)',
+      'Partnership',
+      'Public Sector / Government Enterprise',
+      'Non-Governmental Organization (NGO)',
+      'Construction Enterprise',
+      'Manufacturing Industry',
+      'Import & Export Enterprise',
+      'Service & Consultancy Enterprise',
+      'Cooperative / Union',
+    ];
+    final existingEntity = companyProfile?['entity_type']?.toString() ?? 'Private Limited Company (PLC)';
+    String entityType = (!isAddNew && entityOptions.contains(existingEntity))
+        ? existingEntity
+        : 'Private Limited Company (PLC)';
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Company Information & Tax Setup'),
+          title: Text(isAddNew ? 'Add New Company Profile' : 'Company Information & Tax Setup'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
                   controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Company / Enterprise Name', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'Company / Organization Name', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: tinCtrl,
-                  decoration: const InputDecoration(labelText: 'Company TIN (10 Digits)', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'TIN Number (10 Digits)', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -786,8 +887,8 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
                   value: taxCat,
                   decoration: const InputDecoration(labelText: 'Taxpayer Category', border: OutlineInputBorder()),
                   items: const [
-                    DropdownMenuItem(value: 'Category A', child: Text('Category A (30% Profit Tax)')),
-                    DropdownMenuItem(value: 'Category B', child: Text('Category B (2% - 9% Turnover Tax)')),
+                    DropdownMenuItem<String>(value: 'Category A', child: Text('Category A (30% Profit Tax)')),
+                    DropdownMenuItem<String>(value: 'Category B', child: Text('Category B (2% - 9% Turnover Tax)')),
                   ],
                   onChanged: (v) {
                     if (v != null) setDialogState(() => taxCat = v);
@@ -796,13 +897,9 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: entityType,
-                  decoration: const InputDecoration(labelText: 'Business Entity Type', border: OutlineInputBorder()),
-                  items: const [
-                    DropdownMenuItem(value: 'Sole Proprietorship', child: Text('Sole Proprietorship')),
-                    DropdownMenuItem(value: 'PLC', child: Text('Private Limited Company (PLC)')),
-                    DropdownMenuItem(value: 'Share Company', child: Text('Share Company (S.C.)')),
-                    DropdownMenuItem(value: 'Partnership', child: Text('Partnership')),
-                  ],
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Business Entity / Sector Type', border: OutlineInputBorder()),
+                  items: entityOptions.map((e) => DropdownMenuItem<String>(value: e, child: Text(e, overflow: TextOverflow.ellipsis))).toList(),
                   onChanged: (v) {
                     if (v != null) setDialogState(() => entityType = v);
                   },
@@ -815,7 +912,14 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
                 const SizedBox(height: 8),
                 TextField(
                   controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(labelText: 'Telephone', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(labelText: 'Company Email Address', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -829,7 +933,8 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
               onPressed: () async {
-                await dbHelper.saveCompanyProfile({
+                if (nameCtrl.text.trim().isEmpty) return;
+                final payload = {
                   'name': nameCtrl.text.trim(),
                   'tin': tinCtrl.text.trim(),
                   'vat_number': vatNoCtrl.text.trim(),
@@ -837,16 +942,22 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
                   'entity_type': entityType,
                   'address': addrCtrl.text.trim(),
                   'phone': phoneCtrl.text.trim(),
+                  'email': emailCtrl.text.trim(),
                   'fiscal_year_start': fyCtrl.text.trim(),
-                });
+                };
+                if (isAddNew) {
+                  await dbHelper.addNewCompanyProfile(payload);
+                } else {
+                  await dbHelper.saveCompanyProfile(payload);
+                }
                 if (ctx.mounted) Navigator.pop(ctx);
                 await _refreshDashboardStats();
                 if (!mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Company Profile & Tax Category Saved!')),
+                  SnackBar(content: Text(isAddNew ? 'New Company Created & Activated!' : 'Company Profile Updated!')),
                 );
               },
-              child: const Text('Save Company'),
+              child: Text(isAddNew ? 'Create Company' : 'Save Company'),
             ),
           ],
         ),
@@ -889,7 +1000,7 @@ class _MainAccountingDashboardState extends State<MainAccountingDashboard> {
       final db = await dbHelper.database;
       final srcFile = File(db.path);
       final docsDir = await getApplicationDocumentsDirectory();
-      final backupPath = p.join(docsDir.path, 'Accounting_Backup_${DateTime.now().millisecondsSinceEpoch}.db');
+            final backupPath = p.join(docsDir.path, 'Accounting_Backup_${DateTime.now().millisecondsSinceEpoch}.db');
       await srcFile.copy(backupPath);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
