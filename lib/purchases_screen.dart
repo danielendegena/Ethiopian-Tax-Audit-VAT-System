@@ -11,7 +11,8 @@ import 'package:printing/printing.dart';
 import 'database_helper.dart';
 
 class PurchaseScreen extends StatefulWidget {
-  const PurchaseScreen({super.key});
+  final int initialTabIndex;
+  const PurchaseScreen({super.key, this.initialTabIndex = 0});
 
   @override
   State<PurchaseScreen> createState() => _PurchaseScreenState();
@@ -27,6 +28,7 @@ class _PurchaseScreenState extends State<PurchaseScreen>
   List<Map<String, dynamic>> items = [];
   List<Map<String, dynamic>> accounts = [];
   List<Map<String, dynamic>> purchaseDocs = [];
+  List<Map<String, dynamic>> purchaseOrders = [];
   Map<String, dynamic>? companyProfile;
   Map<String, dynamic>? selectedVendorRow;
 
@@ -43,6 +45,12 @@ class _PurchaseScreenState extends State<PurchaseScreen>
   final unitCostCtrl = TextEditingController(text: '0');
   final paidCtrl = TextEditingController(text: '0');
 
+  // Extra 1 Debit & 1 Credit Line
+  String? extraDrAccId;
+  final extraDrAmtCtrl = TextEditingController(text: '0');
+  String? extraCrAccId;
+  final extraCrAmtCtrl = TextEditingController(text: '0');
+
   String supplyCategory = '15% Standard';
   String selectedWhtType = '3% WHT';
   String paymentMethod = 'Cash';
@@ -58,7 +66,11 @@ class _PurchaseScreenState extends State<PurchaseScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 2),
+    );
     billNoCtrl.text = 'BILL-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
     _loadInitialData();
   }
@@ -75,16 +87,27 @@ class _PurchaseScreenState extends State<PurchaseScreen>
     qtyCtrl.dispose();
     unitCostCtrl.dispose();
     paidCtrl.dispose();
+    extraDrAmtCtrl.dispose();
+    extraCrAmtCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _loadInitialData() async {
     final db = await dbHelper.database;
+    final compId = await dbHelper.getActiveCompanyId();
     final comp = await dbHelper.getCompanyProfile();
-    final vends = await db.query('parties', where: "type = 'Vendor'", orderBy: 'name ASC');
-    final invItems = await db.query('inventory', orderBy: 'item_name ASC');
+    final vends = await db.query('parties', where: "company_id = ? AND type = 'Vendor'", whereArgs: [compId], orderBy: 'name ASC');
+    final invItems = await db.query('inventory', where: 'company_id = ?', whereArgs: [compId], orderBy: 'item_name ASC');
     final coa = await dbHelper.getChartOfAccounts();
     final docs = await dbHelper.getSourceDocuments(docType: 'Purchase Bill');
+    final orders = await dbHelper.getSourceDocuments(docType: 'Purchase Order');
+
+    final defExp = await dbHelper.getAppSetting('def_vend_exp_acc');
+    final defAp = await dbHelper.getAppSetting('def_vend_ap_acc');
+    final defCash = await dbHelper.getAppSetting('def_vend_cash_acc');
+    final defInVat = await dbHelper.getAppSetting('def_vend_invat_acc');
+    final defWht = await dbHelper.getAppSetting('def_vend_wht_acc');
+    final defWhtType = await dbHelper.getAppSetting('def_vend_wht_type');
 
     if (!mounted) return;
     setState(() {
@@ -93,6 +116,13 @@ class _PurchaseScreenState extends State<PurchaseScreen>
       items = invItems;
       accounts = coa;
       purchaseDocs = docs;
+      purchaseOrders = orders;
+      expOrInvAccId ??= defExp;
+      apAccId ??= defAp;
+      cashAccId ??= defCash;
+      inputVatAccId ??= defInVat;
+      whtPayAccId ??= defWht;
+      if (defWhtType != null) selectedWhtType = defWhtType;
     });
   }
 
@@ -119,7 +149,21 @@ class _PurchaseScreenState extends State<PurchaseScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Purchase Bills & Vendor Payments'),
+        title: const Text('Purchases, Orders & Vendor Payments'),
+        actions: [
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            onPressed: purchaseDocs.isEmpty ? null : () => _printVoucherWithQr(purchaseDocs.first, isExport: false),
+            icon: const Icon(Icons.print, size: 18),
+            label: const Text('Print / PDF'),
+          ),
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: Colors.amber),
+            onPressed: purchaseDocs.isEmpty ? null : () => _printVoucherWithQr(purchaseDocs.first, isExport: true),
+            icon: const Icon(Icons.ios_share, size: 18),
+            label: const Text('Export'),
+          ),
+        ],
         bottom: TabBar(
           controller: _tabController,
           labelColor: Colors.white,
@@ -127,20 +171,23 @@ class _PurchaseScreenState extends State<PurchaseScreen>
           indicatorColor: Colors.amber,
           tabs: const [
             Tab(icon: Icon(Icons.shopping_cart), text: 'Purchase Bills'),
-            Tab(icon: Icon(Icons.account_balance_wallet), text: 'Pay Bills (AP)'),
+            Tab(icon: Icon(Icons.assignment_add), text: 'Purchase Orders'),
+            Tab(icon: Icon(Icons.account_balance_wallet), text: 'Pay Bills'),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildPurchaseBillTab(),
+          _buildPurchaseBillTab(isOrderMode: false),
+          _buildPurchaseBillTab(isOrderMode: true),
           _buildPayBillsTab(),
         ],
       ),
     );
   }
-   Widget _buildPurchaseBillTab() {
+    Widget _buildPurchaseBillTab({required bool isOrderMode}) {
+    final activeList = isOrderMode ? purchaseOrders : purchaseDocs;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -153,9 +200,9 @@ class _PurchaseScreenState extends State<PurchaseScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'New Purchase Bill',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
+                  Text(
+                    isOrderMode ? 'New Purchase Order (Vendor Order)' : 'New Purchase Bill',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -168,17 +215,17 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                             final picked = await showDatePicker(
                               context: context,
                               initialDate: DateTime.tryParse(dateCtrl.text) ?? DateTime.now(),
-                              firstDate: DateTime(2015),
+                              firstDate: DateTime(2010),
                               lastDate: DateTime(2050),
                             );
                             if (picked != null) {
                               setState(() => dateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
                             }
                           },
-                          decoration: const InputDecoration(
-                            labelText: 'Bill Date',
-                            border: OutlineInputBorder(),
-                            suffixIcon: Icon(Icons.calendar_month),
+                          decoration: InputDecoration(
+                            labelText: isOrderMode ? 'Order Date' : 'Bill Date',
+                            border: const OutlineInputBorder(),
+                            suffixIcon: const Icon(Icons.calendar_month),
                           ),
                         ),
                       ),
@@ -186,9 +233,9 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                       Expanded(
                         child: TextField(
                           controller: billNoCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Bill / Voucher No.',
-                            border: OutlineInputBorder(),
+                          decoration: InputDecoration(
+                            labelText: isOrderMode ? 'Purchase Order No.' : 'Bill / Voucher No.',
+                            border: const OutlineInputBorder(),
                           ),
                         ),
                       ),
@@ -245,21 +292,18 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              'Selected Vendor: ${selectedVendorRow!['name']}  |  TIN: ${selectedVendorRow!['tin'] ?? 'N/A'}  |  ${(selectedVendorRow!['has_license'] ?? 1) == 1 ? 'Licensed (3% WHT)' : 'Unlicensed (30% WHT)'}',
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              'Selected Vendor: ${selectedVendorRow!['name']} | TIN: ${selectedVendorRow!['tin'] ?? 'N/A'} | Email: ${selectedVendorRow!['email'] ?? '-'} | ${(selectedVendorRow!['has_license'] ?? 1) == 1 ? 'Licensed (3% WHT)' : 'Unlicensed (30% WHT)'}',
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                             ),
                           ),
                           IconButton(
-                            tooltip: 'Clear Vendor',
                             icon: const Icon(Icons.close, size: 18),
-                            onPressed: () {
-                              setState(() {
-                                selectedVendorId = null;
-                                selectedVendorRow = null;
-                                vendorNameCtrl.clear();
-                                vendorTinCtrl.clear();
-                              });
-                            },
+                            onPressed: () => setState(() {
+                              selectedVendorId = null;
+                              selectedVendorRow = null;
+                              vendorNameCtrl.clear();
+                              vendorTinCtrl.clear();
+                            }),
                           ),
                         ],
                       ),
@@ -272,20 +316,14 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                         flex: 2,
                         child: TextField(
                           controller: vendorNameCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Vendor / Supplier Name',
-                            border: OutlineInputBorder(),
-                          ),
+                          decoration: const InputDecoration(labelText: 'Vendor / Supplier Name', border: OutlineInputBorder()),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(
                           controller: vendorTinCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Vendor TIN',
-                            border: OutlineInputBorder(),
-                          ),
+                          decoration: const InputDecoration(labelText: 'Vendor TIN', border: OutlineInputBorder()),
                         ),
                       ),
                     ],
@@ -294,7 +332,7 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                   DropdownButtonFormField<int>(
                     value: selectedItemId,
                     decoration: const InputDecoration(
-                      labelText: 'Select Inventory Item / Expense (Optional)',
+                      labelText: 'Select Inventory Item / Expense',
                       border: OutlineInputBorder(),
                     ),
                     items: items.map((it) {
@@ -319,10 +357,7 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                   const SizedBox(height: 10),
                   TextField(
                     controller: descCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Purchase / Expense Description',
-                      border: OutlineInputBorder(),
-                    ),
+                    decoration: const InputDecoration(labelText: 'Purchase / Expense Description', border: OutlineInputBorder()),
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -352,11 +387,11 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                       Expanded(
                         child: DropdownButtonFormField<String>(
                           value: supplyCategory,
-                                                    decoration: const InputDecoration(labelText: 'Input VAT Type', border: OutlineInputBorder()),
-                          items: const [
-                            DropdownMenuItem(value: '15% Standard', child: Text('15% Standard VAT')),
-                            DropdownMenuItem(value: '0% Zero-Rated', child: Text('0% Zero-Rated')),
-                            DropdownMenuItem(value: 'Exempt', child: Text('VAT Exempt')),
+                          decoration: const InputDecoration(labelText: 'Input VAT Type', border: OutlineInputBorder()),
+                                                   items: const [
+                            DropdownMenuItem<String>(value: '15% Standard', child: Text('15% Standard VAT')),
+                            DropdownMenuItem<String>(value: '0% Zero-Rated', child: Text('0% Zero-Rated')),
+                            DropdownMenuItem<String>(value: 'Exempt', child: Text('VAT Exempt')),
                           ],
                           onChanged: (v) {
                             if (v != null) setState(() => supplyCategory = v);
@@ -369,10 +404,10 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                           value: selectedWhtType,
                           decoration: const InputDecoration(labelText: 'WHT Rate Type', border: OutlineInputBorder()),
                           items: const [
-                            DropdownMenuItem(value: '3% WHT', child: Text('3% WHT (Licensed & TIN)')),
-                            DropdownMenuItem(value: '30% WHT', child: Text('30% WHT (No License/TIN)')),
-                            DropdownMenuItem(value: '2% WHT', child: Text('2% WHT')),
-                            DropdownMenuItem(value: 'No WHT (0%)', child: Text('No WHT (0%)')),
+                            DropdownMenuItem<String>(value: '3% WHT', child: Text('3% WHT (Licensed & TIN)')),
+                            DropdownMenuItem<String>(value: '30% WHT', child: Text('30% WHT (No License/TIN)')),
+                            DropdownMenuItem<String>(value: '2% WHT', child: Text('2% WHT')),
+                            DropdownMenuItem<String>(value: 'No WHT (0%)', child: Text('No WHT (0%)')),
                           ],
                           onChanged: (v) {
                             if (v != null) setState(() => selectedWhtType = v);
@@ -381,65 +416,91 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                       ),
                     ],
                   ),
-                                    const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    value: paymentMethod,
-                    decoration: const InputDecoration(
-                      labelText: 'Payment Terms',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'Cash', child: Text('Cash / Bank (Paid Now)')),
-                      DropdownMenuItem(value: 'Credit', child: Text('Credit (Accounts Payable)')),
-                      DropdownMenuItem(value: 'Partial', child: Text('Partial Payment')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) {
-                        setState(() {
-                          paymentMethod = v;
-                          if (v == 'Cash') {
-                            paidCtrl.text = _netPayable.toStringAsFixed(2);
-                          } else if (v == 'Credit') {
-                            paidCtrl.text = '0.00';
-                          }
-                        });
-                      }
-                    },
-                  ),
-                  if (paymentMethod == 'Partial') ...[
+                                    if (!isOrderMode) ...[
                     const SizedBox(height: 10),
-                    TextField(
-                      controller: paidCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Amount Paid Now (ETB)',
-                        border: OutlineInputBorder(),
+                    DropdownButtonFormField<String>(
+                      value: paymentMethod,
+                      decoration: const InputDecoration(labelText: 'Payment Terms', border: OutlineInputBorder()),
+                      items: const [
+                        DropdownMenuItem<String>(value: 'Cash', child: Text('Cash / Bank (On Cash Purchase)')),
+                        DropdownMenuItem<String>(value: 'Credit', child: Text('Credit (Accounts Payable)')),
+                        DropdownMenuItem<String>(value: 'Partial', child: Text('Partial Payment')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          setState(() {
+                            paymentMethod = v;
+                            if (v == 'Cash') paidCtrl.text = _netPayable.toStringAsFixed(2);
+                            if (v == 'Credit') paidCtrl.text = '0.00';
+                          });
+                        }
+                      },
+                    ),
+                    if (paymentMethod == 'Partial') ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: paidCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Amount Paid Now (ETB)', border: OutlineInputBorder()),
                       ),
+                    ],
+                    const SizedBox(height: 12),
+                    const Text(
+                      'General Ledger Account ID Mapping',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: _buildAccDropdown('Inventory / Expense (Dr)', expOrInvAccId, (v) => setState(() => expOrInvAccId = v))),
+                        const SizedBox(width: 8),
+                        Expanded(child: _buildAccDropdown('Input VAT Account (Dr)', inputVatAccId, (v) => setState(() => inputVatAccId = v))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: _buildAccDropdown('Cash/Bank Account (Cr)', cashAccId, (v) => setState(() => cashAccId = v))),
+                        const SizedBox(width: 8),
+                        Expanded(child: _buildAccDropdown('Accounts Payable (Cr)', apAccId, (v) => setState(() => apAccId = v))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _buildAccDropdown('WHT Payable Account (Cr)', whtPayAccId, (v) => setState(() => whtPayAccId = v)),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Additional Journal Line (Extra 1 Debit & 1 Credit)',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF17365D)),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(flex: 2, child: _buildAccDropdown('Extra Debit Account', extraDrAccId, (v) => setState(() => extraDrAccId = v))),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: extraDrAmtCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(labelText: 'Extra Dr Amt', border: OutlineInputBorder()),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(flex: 2, child: _buildAccDropdown('Extra Credit Account', extraCrAccId, (v) => setState(() => extraCrAccId = v))),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: extraCrAmtCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(labelText: 'Extra Cr Amt', border: OutlineInputBorder()),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
-                  const SizedBox(height: 12),
-                  const Text(
-                    'General Ledger Account ID Mapping',
-                    style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(child: _buildAccDropdown('Inventory / Expense Account', expOrInvAccId, (v) => setState(() => expOrInvAccId = v))),
-                      const SizedBox(width: 8),
-                      Expanded(child: _buildAccDropdown('Input VAT Account', inputVatAccId, (v) => setState(() => inputVatAccId = v))),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(child: _buildAccDropdown('Cash/Bank Account', cashAccId, (v) => setState(() => cashAccId = v))),
-                      const SizedBox(width: 8),
-                      Expanded(child: _buildAccDropdown('Accounts Payable', apAccId, (v) => setState(() => apAccId = v))),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  _buildAccDropdown('WHT Payable Account (Optional)', whtPayAccId, (v) => setState(() => whtPayAccId = v)),
                   const SizedBox(height: 12),
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -453,7 +514,7 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                         _summaryLine('Input VAT (15%):', _inputVat),
                         _summaryLine('Less: WHT Deducted (${_whtRate.toStringAsFixed(0)}%):', -_whtAmount),
                         const Divider(),
-                        _summaryLine('Net Payable to Vendor:', _netPayable, isBold: true),
+                        _summaryLine(isOrderMode ? 'Total Purchase Order:' : 'Net Payable to Vendor:', _netPayable, isBold: true),
                       ],
                     ),
                   ),
@@ -465,9 +526,13 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                         backgroundColor: const Color(0xFF17365D),
                         foregroundColor: Colors.white,
                       ),
-                      onPressed: isSaving ? null : _savePurchaseBill,
+                      onPressed: isSaving ? null : () => _savePurchaseDocument(isOrderMode: isOrderMode),
                       icon: const Icon(Icons.save),
-                      label: Text(isSaving ? 'Posting...' : 'POST PURCHASE BILL & GENERATE QR'),
+                      label: Text(
+                        isSaving
+                            ? 'Saving...'
+                            : (isOrderMode ? 'SAVE PURCHASE ORDER' : 'POST PURCHASE BILL & GENERATE QR'),
+                      ),
                     ),
                   ),
                 ],
@@ -475,12 +540,12 @@ class _PurchaseScreenState extends State<PurchaseScreen>
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'Recent Purchase Bills (Tap QR Icon to Print Voucher)',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          Text(
+            isOrderMode ? 'Saved Purchase Orders' : 'Recent Purchase Bills (Print / PDF & Export)',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
           ),
           const SizedBox(height: 8),
-          ...purchaseDocs.map((doc) {
+          ...activeList.map((doc) {
             final net = (doc['net_amount'] as num?)?.toDouble() ?? 0.0;
             final due = (doc['balance_due'] as num?)?.toDouble() ?? 0.0;
             return Card(
@@ -489,13 +554,21 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                   '${doc['reference_no']} | FS: ${doc['fs_no'] ?? '-'} — ${doc['party_name']}',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
-                subtitle: Text(
-                  'Date: ${doc['doc_date']} | Net: ${fmt.format(net)} ETB | Balance Due: ${fmt.format(due)} ETB',
-                ),
-                trailing: IconButton(
-                  tooltip: 'Print Voucher with QR Code',
-                  icon: const Icon(Icons.qr_code_2, color: Color(0xFF17365D), size: 28),
-                  onPressed: () => _printVoucherWithQr(doc),
+                subtitle: Text('Date: ${doc['doc_date']} | Net: ${fmt.format(net)} ETB | Due: ${fmt.format(due)} ETB'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Print / PDF',
+                      icon: const Icon(Icons.print, color: Color(0xFF17365D)),
+                      onPressed: () => _printVoucherWithQr(doc, isExport: false),
+                    ),
+                    IconButton(
+                      tooltip: 'Export PDF',
+                      icon: const Icon(Icons.ios_share, color: Colors.teal),
+                      onPressed: () => _printVoucherWithQr(doc, isExport: true),
+                    ),
+                  ],
                 ),
               ),
             );
@@ -539,7 +612,7 @@ class _PurchaseScreenState extends State<PurchaseScreen>
     );
   }
 
-  Future<void> _savePurchaseBill() async {
+  Future<void> _savePurchaseDocument({required bool isOrderMode}) async {
     if (vendorNameCtrl.text.trim().isEmpty || _baseAmount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please enter Vendor Name and valid Quantity/Cost.')),
@@ -549,18 +622,20 @@ class _PurchaseScreenState extends State<PurchaseScreen>
 
     setState(() => isSaving = true);
     try {
-      final paidNow = paymentMethod == 'Cash'
-          ? _netPayable
-          : (paymentMethod == 'Credit' ? 0.0 : (double.tryParse(paidCtrl.text) ?? 0.0));
-      final balanceDue = (_netPayable - paidNow).clamp(0.0, double.infinity);
+      final paidNow = isOrderMode
+          ? 0.0
+          : (paymentMethod == 'Cash'
+              ? _netPayable
+                            : (paymentMethod == 'Credit' ? 0.0 : (double.tryParse(paidCtrl.text) ?? 0.0)));
+      final balanceDue = isOrderMode ? _netPayable : (_netPayable - paidNow).clamp(0.0, double.infinity);
 
       final compTin = companyProfile?['tin']?.toString() ?? '0000000000';
       final qrData =
-          'BUYER_TIN:$compTin|SUPPLIER:${vendorNameCtrl.text.trim()}|SUPPLIER_TIN:${vendorTinCtrl.text.trim()}|BILL:${billNoCtrl.text.trim()}|FS:${fsNoCtrl.text.trim()}|DATE:${dateCtrl.text}|BASE:${_baseAmount.toStringAsFixed(2)}|VAT:${_inputVat.toStringAsFixed(2)}|WHT:${_whtAmount.toStringAsFixed(2)}|NET:${_netPayable.toStringAsFixed(2)}';
+          'BUYER_TIN:$compTin|SUPPLIER:${vendorNameCtrl.text.trim()}|SUPPLIER_TIN:${vendorTinCtrl.text.trim()}|DOC:${billNoCtrl.text.trim()}|FS:${fsNoCtrl.text.trim()}|DATE:${dateCtrl.text}|BASE:${_baseAmount.toStringAsFixed(2)}|VAT:${_inputVat.toStringAsFixed(2)}|WHT:${_whtAmount.toStringAsFixed(2)}|NET:${_netPayable.toStringAsFixed(2)}';
 
       await dbHelper.saveSourceDocument(
         docDate: dateCtrl.text.trim(),
-        docType: 'Purchase Bill',
+        docType: isOrderMode ? 'Purchase Order' : 'Purchase Bill',
         fsNo: fsNoCtrl.text.trim(),
         referenceNo: billNoCtrl.text.trim(),
         partyName: vendorNameCtrl.text.trim(),
@@ -579,75 +654,101 @@ class _PurchaseScreenState extends State<PurchaseScreen>
         qrPayload: qrData,
       );
 
-      final db = await dbHelper.database;
+      if (!isOrderMode) {
+        final db = await dbHelper.database;
 
-      if (selectedItemId != null) {
-        final qtyBought = double.tryParse(qtyCtrl.text) ?? 0.0;
-        final cost = double.tryParse(unitCostCtrl.text) ?? 0.0;
-        await db.rawUpdate(
-          'UPDATE inventory SET quantity_on_hand = quantity_on_hand + ?, unit_cost = ? WHERE id = ?',
-          [qtyBought, cost, selectedItemId],
-        );
-      }
+        if (selectedItemId != null) {
+          final qtyBought = double.tryParse(qtyCtrl.text) ?? 0.0;
+          final cost = double.tryParse(unitCostCtrl.text) ?? 0.0;
+          await db.rawUpdate(
+            'UPDATE inventory SET quantity_on_hand = quantity_on_hand + ?, unit_cost = ? WHERE id = ?',
+            [qtyBought, cost, selectedItemId],
+          );
+        }
 
-      if (_baseAmount > 0 && (expOrInvAccId ?? '').isNotEmpty) {
-        await dbHelper.postJournalLine(
-          date: dateCtrl.text.trim(),
-          referenceNo: billNoCtrl.text.trim(),
-          fsNo: fsNoCtrl.text.trim(),
-          accountId: expOrInvAccId!,
-          description: 'Purchase - ${vendorNameCtrl.text.trim()}',
-          debit: _baseAmount,
-          sourceType: 'Purchase',
-        );
-      }
+        if (_baseAmount > 0 && (expOrInvAccId ?? '').isNotEmpty) {
+          await dbHelper.postJournalLine(
+            date: dateCtrl.text.trim(),
+            referenceNo: billNoCtrl.text.trim(),
+            fsNo: fsNoCtrl.text.trim(),
+            accountId: expOrInvAccId!,
+            description: 'Purchase - ${vendorNameCtrl.text.trim()}',
+            debit: _baseAmount,
+            sourceType: 'Purchase',
+          );
+        }
 
-      if (_inputVat > 0 && (inputVatAccId ?? '').isNotEmpty) {
-        await dbHelper.postJournalLine(
-          date: dateCtrl.text.trim(),
-          referenceNo: billNoCtrl.text.trim(),
-          fsNo: fsNoCtrl.text.trim(),
-          accountId: inputVatAccId!,
-          description: 'Input VAT (15%) - ${billNoCtrl.text.trim()}',
-          debit: _inputVat,
-          sourceType: 'Purchase',
-                  );
-      }
+        if (_inputVat > 0 && (inputVatAccId ?? '').isNotEmpty) {
+          await dbHelper.postJournalLine(
+            date: dateCtrl.text.trim(),
+            referenceNo: billNoCtrl.text.trim(),
+            fsNo: fsNoCtrl.text.trim(),
+            accountId: inputVatAccId!,
+            description: 'Input VAT (15%) - ${billNoCtrl.text.trim()}',
+            debit: _inputVat,
+            sourceType: 'Purchase',
+          );
+        }
 
-      if (_whtAmount > 0 && (whtPayAccId ?? '').isNotEmpty) {
-        await dbHelper.postJournalLine(
-          date: dateCtrl.text.trim(),
-          referenceNo: billNoCtrl.text.trim(),
-          fsNo: fsNoCtrl.text.trim(),
-          accountId: whtPayAccId!,
-          description: 'WHT (${_whtRate.toStringAsFixed(0)}%) Withheld - ${vendorNameCtrl.text.trim()}',
-          credit: _whtAmount,
-          sourceType: 'Purchase',
-        );
-      }
+        if (_whtAmount > 0 && (whtPayAccId ?? '').isNotEmpty) {
+          await dbHelper.postJournalLine(
+            date: dateCtrl.text.trim(),
+            referenceNo: billNoCtrl.text.trim(),
+            fsNo: fsNoCtrl.text.trim(),
+            accountId: whtPayAccId!,
+            description: 'WHT (${_whtRate.toStringAsFixed(0)}%) Withheld - ${vendorNameCtrl.text.trim()}',
+            credit: _whtAmount,
+            sourceType: 'Purchase',
+          );
+        }
 
-      if (paidNow > 0 && (cashAccId ?? '').isNotEmpty) {
-        await dbHelper.postJournalLine(
-          date: dateCtrl.text.trim(),
-          referenceNo: billNoCtrl.text.trim(),
-          fsNo: fsNoCtrl.text.trim(),
-          accountId: cashAccId!,
-          description: 'Payment to ${vendorNameCtrl.text.trim()}',
-          credit: paidNow,
-          sourceType: 'Purchase',
-        );
-      }
+        if (paidNow > 0 && (cashAccId ?? '').isNotEmpty) {
+          await dbHelper.postJournalLine(
+            date: dateCtrl.text.trim(),
+            referenceNo: billNoCtrl.text.trim(),
+            fsNo: fsNoCtrl.text.trim(),
+            accountId: cashAccId!,
+            description: 'Payment to ${vendorNameCtrl.text.trim()}',
+            credit: paidNow,
+            sourceType: 'Purchase',
+          );
+        }
 
-      if (balanceDue > 0 && (apAccId ?? '').isNotEmpty) {
-        await dbHelper.postJournalLine(
-          date: dateCtrl.text.trim(),
-          referenceNo: billNoCtrl.text.trim(),
-          fsNo: fsNoCtrl.text.trim(),
-          accountId: apAccId!,
-          description: 'Credit Purchase - ${vendorNameCtrl.text.trim()}',
-          credit: balanceDue,
-          sourceType: 'Purchase',
-        );
+        if (balanceDue > 0 && (apAccId ?? '').isNotEmpty) {
+          await dbHelper.postJournalLine(
+            date: dateCtrl.text.trim(),
+            referenceNo: billNoCtrl.text.trim(),
+            fsNo: fsNoCtrl.text.trim(),
+            accountId: apAccId!,
+            description: 'Credit Purchase - ${vendorNameCtrl.text.trim()}',
+            credit: balanceDue,
+            sourceType: 'Purchase',
+          );
+        }
+
+        final extraDr = double.tryParse(extraDrAmtCtrl.text) ?? 0.0;
+        if (extraDr > 0 && (extraDrAccId ?? '').isNotEmpty) {
+          await dbHelper.postJournalLine(
+            date: dateCtrl.text.trim(),
+            referenceNo: billNoCtrl.text.trim(),
+            accountId: extraDrAccId!,
+            description: 'Additional Purchase Debit - ${billNoCtrl.text.trim()}',
+            debit: extraDr,
+            sourceType: 'Purchase',
+          );
+        }
+
+        final extraCr = double.tryParse(extraCrAmtCtrl.text) ?? 0.0;
+        if (extraCr > 0 && (extraCrAccId ?? '').isNotEmpty) {
+          await dbHelper.postJournalLine(
+            date: dateCtrl.text.trim(),
+            referenceNo: billNoCtrl.text.trim(),
+            accountId: extraCrAccId!,
+            description: 'Additional Purchase Credit - ${billNoCtrl.text.trim()}',
+            credit: extraCr,
+            sourceType: 'Purchase',
+          );
+        }
       }
 
       billNoCtrl.text = 'BILL-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
@@ -656,20 +757,22 @@ class _PurchaseScreenState extends State<PurchaseScreen>
       qtyCtrl.text = '1';
       unitCostCtrl.text = '0';
       paidCtrl.text = '0';
+      extraDrAmtCtrl.text = '0';
+      extraCrAmtCtrl.text = '0';
       selectedVendorId = null;
       selectedVendorRow = null;
 
       await _loadInitialData();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Purchase Bill Posted & QR Voucher Generated!')),
+        SnackBar(content: Text(isOrderMode ? 'Purchase Order Saved!' : 'Purchase Bill Posted!')),
       );
     } finally {
       if (mounted) setState(() => isSaving = false);
     }
   }
     // ===========================================================================
-  // TAB 2: PAY BILLS (ACCOUNTS PAYABLE SETTLEMENT)
+  // TAB 3: PAY BILLS (ACCOUNTS PAYABLE PAYMENTS)
   // ===========================================================================
   Widget _buildPayBillsTab() {
     final openBills = purchaseDocs.where((d) {
@@ -678,9 +781,7 @@ class _PurchaseScreenState extends State<PurchaseScreen>
     }).toList();
 
     if (openBills.isEmpty) {
-      return const Center(
-        child: Text('No unpaid credit purchase bills pending payment.'),
-      );
+      return const Center(child: Text('No unpaid credit purchase bills pending payment.'));
     }
 
     return ListView.builder(
@@ -794,9 +895,9 @@ class _PurchaseScreenState extends State<PurchaseScreen>
   }
 
   // ===========================================================================
-  // WINDOWS-SAFE & ANDROID PDF VOUCHER & WHT RECEIPT WITH QR CODE
+  // DUAL-SIGN-OFF QR CODE PDF PRINT & EXPORT (WINDOWS & ANDROID)
   // ===========================================================================
-  Future<void> _printVoucherWithQr(Map<String, dynamic> doc) async {
+  Future<void> _printVoucherWithQr(Map<String, dynamic> doc, {required bool isExport}) async {
     final pdf = pw.Document();
     final compName = companyProfile?['name']?.toString() ?? 'COMPANY NAME';
     final compTin = companyProfile?['tin']?.toString() ?? '-';
@@ -813,7 +914,7 @@ class _PurchaseScreenState extends State<PurchaseScreen>
 
     final qrPayload = (doc['qr_payload']?.toString() ?? '').isNotEmpty
         ? doc['qr_payload'].toString()
-        : 'TIN:$compTin|BILL:${doc['reference_no']}|FS:${doc['fs_no'] ?? ''}|DATE:${doc['doc_date']}|WHT:${whtAmt.toStringAsFixed(2)}|NET:${netAmt.toStringAsFixed(2)}';
+        : 'TIN:$compTin|DOC:${doc['reference_no']}|FS:${doc['fs_no'] ?? ''}|DATE:${doc['doc_date']}|WHT:${whtAmt.toStringAsFixed(2)}|NET:${netAmt.toStringAsFixed(2)}';
 
     pdf.addPage(
       pw.Page(
@@ -835,7 +936,7 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                       if (compAddr.isNotEmpty) pw.Text('Address: $compAddr', style: const pw.TextStyle(fontSize: 10)),
                       pw.SizedBox(height: 8),
                       pw.Text(
-                        'PURCHASE & WITHHOLDING TAX VOUCHER',
+                        (doc['doc_type']?.toString() ?? 'PURCHASE VOUCHER').toUpperCase(),
                         style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
                       ),
                     ],
@@ -864,7 +965,7 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                 pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.end,
                   children: [
-                    pw.Text('Voucher No: ${doc['reference_no'] ?? ''}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 11)),
+                    pw.Text('Ref No: ${doc['reference_no'] ?? ''}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 11)),
                     pw.Text('Supplier Inv/FS: ${doc['fs_no'] ?? '-'}', style: const pw.TextStyle(fontSize: 10)),
                     pw.Text('Date: ${doc['doc_date'] ?? ''}', style: const pw.TextStyle(fontSize: 10)),
                   ],
@@ -882,8 +983,8 @@ class _PurchaseScreenState extends State<PurchaseScreen>
                   fmt.format(vatAmt),
                   fmt.format(whtAmt),
                 ],
-              ],
-                           headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10, color: PdfColors.white),
+                              ],
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10, color: PdfColors.white),
               headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF17365D)),
               cellStyle: const pw.TextStyle(fontSize: 10),
             ),
@@ -910,8 +1011,26 @@ class _PurchaseScreenState extends State<PurchaseScreen>
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text('Prepared By: ______________________', style: const pw.TextStyle(fontSize: 10)),
-                pw.Text('Authorized By: ______________________', style: const pw.TextStyle(fontSize: 10)),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text('Prepared By: ______________________', style: const pw.TextStyle(fontSize: 10)),
+                    pw.SizedBox(height: 4),
+                    pw.Text('Signature: ________________________', style: const pw.TextStyle(fontSize: 10)),
+                    pw.SizedBox(height: 4),
+                    pw.Text('Date: ____________________________', style: const pw.TextStyle(fontSize: 10)),
+                  ],
+                ),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text('Authorized By: ____________________', style: const pw.TextStyle(fontSize: 10)),
+                    pw.SizedBox(height: 4),
+                    pw.Text('Signature: ________________________', style: const pw.TextStyle(fontSize: 10)),
+                    pw.SizedBox(height: 4),
+                    pw.Text('Date: ____________________________', style: const pw.TextStyle(fontSize: 10)),
+                  ],
+                ),
               ],
             ),
           ],
@@ -920,16 +1039,21 @@ class _PurchaseScreenState extends State<PurchaseScreen>
     );
 
     final Uint8List bytes = await pdf.save();
-    if (!kIsWeb && Platform.isWindows) {
-      final docsDir = await getApplicationDocumentsDirectory();
-      final safeRef = (doc['reference_no']?.toString() ?? 'voucher').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-      final filePath = p.join(docsDir.path, '${safeRef}_${DateTime.now().millisecondsSinceEpoch}.pdf');
-      final file = File(filePath);
-      await file.writeAsBytes(bytes, flush: true);
-      await Process.run('cmd', ['/c', 'start', '', filePath]);
+    final docsDir = await getApplicationDocumentsDirectory();
+    final safeRef = (doc['reference_no']?.toString() ?? 'voucher').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final filePath = p.join(docsDir.path, '${safeRef}_${DateTime.now().millisecondsSinceEpoch}.pdf');
+    final file = File(filePath);
+    await file.writeAsBytes(bytes, flush: true);
+
+    if (isExport || (!kIsWeb && Platform.isWindows)) {
+      if (!kIsWeb && Platform.isWindows) {
+        await Process.run('cmd', ['/c', 'start', '', filePath]);
+      } else {
+        await Printing.sharePdf(bytes: bytes, filename: '$safeRef.pdf');
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('PDF saved & opened: $filePath')),
+        SnackBar(content: Text('PDF exported to: $filePath')),
       );
     } else {
       await Printing.layoutPdf(onLayout: (_) async => bytes);
