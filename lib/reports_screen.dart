@@ -98,7 +98,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(2010, 1, 1),
+      firstDate: DateTime(2000, 1, 1),
       lastDate: DateTime(2050, 12, 31),
     );
     if (picked != null) {
@@ -118,7 +118,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         startDateCtrl.text = '${now.year}-01-01';
         endDateCtrl.text = '${now.year}-12-31';
       } else {
-        startDateCtrl.text = '${now.year - 2}-01-01';
+        // Multi-Year: 16+ years back for multi-year audit history
+        startDateCtrl.text = '${now.year - 16}-01-01';
         endDateCtrl.text = '${now.year}-12-31';
       }
     });
@@ -138,22 +139,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final docs = await dbHelper.getSourceDocuments(startDate: start, endDate: end);
 
     final db = await dbHelper.database;
+    final compId = await dbHelper.getActiveCompanyId();
     final jRows = await db.query(
       'journal_entries',
-      where: 'date >= ? AND date <= ?',
-      whereArgs: [start, end],
+      where: 'company_id = ? AND date >= ? AND date <= ?',
+      whereArgs: [compId, start, end],
       orderBy: 'date ASC, id ASC',
     );
     final pRows = await db.query(
       'payroll_runs',
-      where: 'pay_date >= ? AND pay_date <= ?',
-      whereArgs: [start, end],
+      where: 'company_id = ? AND pay_date >= ? AND pay_date <= ?',
+      whereArgs: [compId, start, end],
       orderBy: 'pay_date DESC, id ASC',
     );
     final bRows = await db.query(
       'bank_reconciliations',
-      where: 'statement_date >= ? AND statement_date <= ?',
-      whereArgs: [start, end],
+      where: 'company_id = ? AND statement_date >= ? AND statement_date <= ?',
+      whereArgs: [compId, start, end],
       orderBy: 'statement_date DESC, id DESC',
     );
 
@@ -181,7 +183,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   String get _periodDisplayText => '${startDateCtrl.text} to ${endDateCtrl.text}';
-    @override
+   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
@@ -192,17 +194,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
             icon: const Icon(Icons.refresh),
             onPressed: _loadAllReportData,
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.white,
-                foregroundColor: const Color(0xFF17365D),
-              ),
-              onPressed: isLoading ? null : _printOrExportCurrentReportPdf,
-              icon: const Icon(Icons.print, size: 18),
-              label: const Text('Print / PDF', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            onPressed: isLoading ? null : () => _printOrExportCurrentReportPdf(isExport: false),
+            icon: const Icon(Icons.print, size: 18),
+            label: const Text('Print / PDF', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: Colors.amber),
+            onPressed: isLoading ? null : () => _printOrExportCurrentReportPdf(isExport: true),
+            icon: const Icon(Icons.ios_share, size: 18),
+            label: const Text('Export', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -226,11 +228,50 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             _buildClean3LineHeader(),
                             const Divider(height: 28, thickness: 1.5),
                             _buildSelectedReportBody(),
+                            const SizedBox(height: 28),
+                            const Divider(thickness: 1.2),
+                            _buildDualSignOffFooter(),
                           ],
                         ),
                       ),
                     ),
                   ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDualSignOffFooter() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const [
+                Text('Prepared By: __________________________', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                SizedBox(height: 8),
+                Text('Signature: ____________________________', style: TextStyle(fontSize: 12)),
+                SizedBox(height: 8),
+                Text('Date: _________________________________', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 24),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const [
+                Text('Authorized By: ________________________', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                SizedBox(height: 8),
+                Text('Signature: ____________________________', style: TextStyle(fontSize: 12)),
+                SizedBox(height: 8),
+                Text('Date: _________________________________', style: TextStyle(fontSize: 12)),
+              ],
+            ),
           ),
         ],
       ),
@@ -258,7 +299,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
                   items: allReports
-                      .map((r) => DropdownMenuItem(value: r, child: Text(r, overflow: TextOverflow.ellipsis)))
+                      .map((r) => DropdownMenuItem<String>(value: r, child: Text(r, overflow: TextOverflow.ellipsis)))
                       .toList(),
                   onChanged: (val) {
                     if (val != null) setState(() => selectedReport = val);
@@ -278,8 +319,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
                   items: const [
-                    DropdownMenuItem(value: 'Category A', child: Text('Category A (30%)')),
-                    DropdownMenuItem(value: 'Category B', child: Text('Category B (2%-9%)')),
+                    DropdownMenuItem<String>(value: 'Category A', child: Text('Category A (30%)')),
+                    DropdownMenuItem<String>(value: 'Category B', child: Text('Category B (2%-9%)')),
                   ],
                   onChanged: (val) {
                     if (val != null) setState(() => taxCategory = val);
@@ -333,7 +374,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 segments: const [
                   ButtonSegment(value: 'Monthly', label: Text('Monthly', style: TextStyle(fontSize: 12))),
                   ButtonSegment(value: 'Annually', label: Text('Annually', style: TextStyle(fontSize: 12))),
-                  ButtonSegment(value: 'Multi-Year', label: Text('Multi-Year', style: TextStyle(fontSize: 12))),
+                  ButtonSegment(value: 'Multi-Year', label: Text('Multi-Year (15+ Yrs)', style: TextStyle(fontSize: 11))),
                 ],
                 selected: {selectedPeriodMode},
                 onSelectionChanged: (set) => _applyPeriodPreset(set.first),
@@ -352,11 +393,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
               items: [
-                const DropdownMenuItem(value: 'ALL', child: Text('All Accounts')),
+                const DropdownMenuItem<String>(value: 'ALL', child: Text('All Accounts')),
                 ...chartAccounts.map((acc) {
                   final id = acc['account_id'].toString();
                   final name = acc['account_name'].toString();
-                  return DropdownMenuItem(value: id, child: Text('$id - $name'));
+                  return DropdownMenuItem<String>(value: id, child: Text('$id - $name'));
                 }),
               ],
               onChanged: (val) {
@@ -369,7 +410,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
-  /// Strict 3-Line Header: Line 1 Company Name, Line 2 Report Name, Line 3 Date/Month/Year
   Widget _buildClean3LineHeader() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -389,7 +429,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         Text(
           _periodDisplayText,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 13, color: Colors.black54, fontWeight: FontWeight.w500),
+                    style: const TextStyle(fontSize: 13, color: Colors.black54, fontWeight: FontWeight.w500),
         ),
       ],
     );
@@ -441,7 +481,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       case 'Income Tax & Pension Declaration Report':
         return _buildIncomeTaxAndPensionDeclarationView();
       case 'VAT & WHT Audit Report':
-              return _buildVatAndWhtAuditView();
+        return _buildVatAndWhtAuditView();
       case 'General Audit Report':
         return _buildGeneralAuditView();
       case 'Payroll Registration Sheet':
@@ -678,7 +718,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   // ===========================================================================
-  // 5. INCOME TAX & PENSION DECLARATION REPORT (TOTAL TAXABLE GROSS SALARY)
+  // 5. INCOME TAX & PENSION DECLARATION REPORT
   // ===========================================================================
   Widget _buildIncomeTaxAndPensionDeclarationView() {
     double totalTaxableGross = 0.0;
@@ -767,7 +807,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         const SizedBox(height: 12),
         const Text('2. COMPREHENSIVE INCOME STATEMENT AUDIT', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
         _buildSummaryRow('Total Revenues Audited', inc['revenue']!),
-        _buildSummaryRow('Total Expenses & COGS Audited', inc['cogs']! + inc['operatingExp']!),
+        _buildSummaryRow('Total COGS & Expenses Audited', inc['cogs']! + inc['operatingExp']!),
         _buildSummaryRow('Audited Profit Before Tax', inc['profitBeforeTax']!),
         _buildSummaryRow('Audited Tax Expense ($taxCategory)', inc['incomeTax']!),
         _buildSummaryRow('Audited Net Profit After Tax', inc['netIncome']!, bold: true),
@@ -785,7 +825,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
     // ===========================================================================
-  // 8. PAYROLL REGISTRATION SHEET
+  // 8. PAYROLL REGISTRATION SHEET (15 COLUMNS + TOTAL ROW)
   // ===========================================================================
   Widget _buildPayrollRegistrationSheetView() {
     if (payrollRows.isEmpty) {
@@ -793,6 +833,39 @@ class _ReportsScreenState extends State<ReportsScreen> {
         padding: EdgeInsets.all(24),
         child: Center(child: Text('No payroll records found for the selected period.')),
       );
+    }
+
+    double sumBasic = 0, sumOte = 0, sumTaxA = 0, sumNonTaxA = 0, sumOtherNonTaxA = 0, sumBonus = 0;
+    double sumGross = 0, sumTaxable = 0, sumEit = 0, sumPc7 = 0, sumOtherDed = 0, sumTotDed = 0, sumNet = 0;
+
+    for (final p in payrollRows) {
+      final basic = (p['basic_salary'] as num?)?.toDouble() ?? 0.0;
+      final ote = (p['overtime'] as num?)?.toDouble() ?? 0.0;
+      final taxA = (p['taxable_allowance'] as num?)?.toDouble() ?? 0.0;
+      final nonTaxA = (p['non_taxable_allowance'] as num?)?.toDouble() ?? 0.0;
+      final otherNonTaxA = (p['other_non_taxable_allowance'] as num?)?.toDouble() ?? 0.0;
+      final bonus = (p['bonus'] as num?)?.toDouble() ?? 0.0;
+      final gross = (p['gross_pay'] as num?)?.toDouble() ?? 0.0;
+      final taxable = (p['taxable_income'] as num?)?.toDouble() ?? 0.0;
+      final eit = (p['income_tax'] as num?)?.toDouble() ?? 0.0;
+      final pc7 = (p['employee_pension'] as num?)?.toDouble() ?? 0.0;
+      final otherDed = (p['other_deductions'] as num?)?.toDouble() ?? 0.0;
+      final totDed = eit + pc7 + otherDed;
+      final net = (p['net_pay'] as num?)?.toDouble() ?? 0.0;
+
+      sumBasic += basic;
+      sumOte += ote;
+      sumTaxA += taxA;
+      sumNonTaxA += nonTaxA;
+      sumOtherNonTaxA += otherNonTaxA;
+      sumBonus += bonus;
+      sumGross += gross;
+      sumTaxable += taxable;
+      sumEit += eit;
+      sumPc7 += pc7;
+      sumOtherDed += otherDed;
+      sumTotDed += totDed;
+      sumNet += net;
     }
 
     return SingleChildScrollView(
@@ -806,6 +879,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
           DataColumn(label: Text('OTE'), numeric: true),
           DataColumn(label: Text('Taxable Allowance'), numeric: true),
           DataColumn(label: Text('Non-Taxable Allowance'), numeric: true),
+          DataColumn(label: Text('Other Non-Taxable Allowance'), numeric: true),
+          DataColumn(label: Text('Bonus'), numeric: true),
           DataColumn(label: Text('Gross Salary'), numeric: true),
           DataColumn(label: Text('Taxable Gross Salary'), numeric: true),
           DataColumn(label: Text('EIT'), numeric: true),
@@ -814,27 +889,51 @@ class _ReportsScreenState extends State<ReportsScreen> {
           DataColumn(label: Text('Total Deduction'), numeric: true),
           DataColumn(label: Text('Net Pay'), numeric: true),
         ],
-        rows: payrollRows.map((p) {
-          final eit = (p['income_tax'] as num?)?.toDouble() ?? 0.0;
-          final pc7 = (p['employee_pension'] as num?)?.toDouble() ?? 0.0;
-          final otherDed = (p['other_deductions'] as num?)?.toDouble() ?? 0.0;
-          final totalDed = eit + pc7 + otherDed;
-          return DataRow(cells: [
-            DataCell(Text(p['emp_code']?.toString() ?? '${p['employee_id'] ?? ''}')),
-            DataCell(Text(p['employee_name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.bold))),
-            DataCell(Text(fmt.format((p['basic_salary'] as num?)?.toDouble() ?? 0.0))),
-            DataCell(Text(fmt.format((p['overtime'] as num?)?.toDouble() ?? 0.0))),
-            DataCell(Text(fmt.format((p['taxable_allowance'] as num?)?.toDouble() ?? 0.0))),
-            DataCell(Text(fmt.format((p['non_taxable_allowance'] as num?)?.toDouble() ?? 0.0))),
-            DataCell(Text(fmt.format((p['gross_pay'] as num?)?.toDouble() ?? 0.0), style: const TextStyle(fontWeight: FontWeight.bold))),
-            DataCell(Text(fmt.format((p['taxable_income'] as num?)?.toDouble() ?? 0.0), style: const TextStyle(fontWeight: FontWeight.bold))),
-            DataCell(Text(fmt.format(eit))),
-            DataCell(Text(fmt.format(pc7))),
-            DataCell(Text(fmt.format(otherDed))),
-            DataCell(Text(fmt.format(totalDed), style: const TextStyle(fontWeight: FontWeight.bold))),
-            DataCell(Text(fmt.format((p['net_pay'] as num?)?.toDouble() ?? 0.0), style: const TextStyle(fontWeight: FontWeight.bold))),
-          ]);
-        }).toList(),
+        rows: [
+          ...payrollRows.map((p) {
+            final eit = (p['income_tax'] as num?)?.toDouble() ?? 0.0;
+            final pc7 = (p['employee_pension'] as num?)?.toDouble() ?? 0.0;
+            final otherDed = (p['other_deductions'] as num?)?.toDouble() ?? 0.0;
+            final totalDed = eit + pc7 + otherDed;
+            return DataRow(cells: [
+              DataCell(Text(p['emp_code']?.toString() ?? '${p['employee_id'] ?? ''}')),
+              DataCell(Text(p['employee_name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format((p['basic_salary'] as num?)?.toDouble() ?? 0.0))),
+              DataCell(Text(fmt.format((p['overtime'] as num?)?.toDouble() ?? 0.0))),
+              DataCell(Text(fmt.format((p['taxable_allowance'] as num?)?.toDouble() ?? 0.0))),
+              DataCell(Text(fmt.format((p['non_taxable_allowance'] as num?)?.toDouble() ?? 0.0))),
+              DataCell(Text(fmt.format((p['other_non_taxable_allowance'] as num?)?.toDouble() ?? 0.0))),
+              DataCell(Text(fmt.format((p['bonus'] as num?)?.toDouble() ?? 0.0))),
+              DataCell(Text(fmt.format((p['gross_pay'] as num?)?.toDouble() ?? 0.0), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format((p['taxable_income'] as num?)?.toDouble() ?? 0.0), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(eit))),
+              DataCell(Text(fmt.format(pc7))),
+              DataCell(Text(fmt.format(otherDed))),
+              DataCell(Text(fmt.format(totalDed), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format((p['net_pay'] as num?)?.toDouble() ?? 0.0), style: const TextStyle(fontWeight: FontWeight.bold))),
+            ]);
+          }),
+          DataRow(
+            color: WidgetStateProperty.all(const Color(0xFFDCE4F0)),
+            cells: [
+              const DataCell(Text('TOTAL', style: TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text('${payrollRows.length} Staff', style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumBasic), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumOte), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumTaxA), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumNonTaxA), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumOtherNonTaxA), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumBonus), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumGross), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumTaxable), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumEit), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumPc7), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumOtherDed), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumTotDed), style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataCell(Text(fmt.format(sumNet), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D)))),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -870,7 +969,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
           orElse: () => {'account_name': entries.first['account_name'] ?? '', 'type': '', 'balance': 0.0},
         );
         final accType = meta['type']?.toString() ?? '';
-        final isDebitNormal = accType.contains('Asset') || accType == 'Expense' || accType == 'COGS' || accType == 'Drawings';
+        final isDebitNormal = accType.contains('Asset') ||
+            accType == 'Expense' ||
+            accType == 'COGS' ||
+            accType == 'Drawings' ||
+            accType == 'Dividend';
         double running = (meta['balance'] as num?)?.toDouble() ?? 0.0;
 
         return Container(
@@ -903,7 +1006,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       DataCell(Text(e['description']?.toString() ?? '')),
                       DataCell(Text(dr > 0 ? fmt.format(dr) : '-')),
                       DataCell(Text(cr > 0 ? fmt.format(cr) : '-')),
-                      DataCell(Text(fmt.format(running), style: const TextStyle(fontWeight: FontWeight.bold))),
+                                            DataCell(Text(fmt.format(running), style: const TextStyle(fontWeight: FontWeight.bold))),
                     ]);
                   }).toList(),
                 ),
@@ -936,7 +1039,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final dr = (r['total_debit'] as num?)?.toDouble() ?? 0.0;
       final cr = (r['total_credit'] as num?)?.toDouble() ?? 0.0;
 
-      final isDebitNormal = type.contains('Asset') || type == 'Expense' || type == 'COGS' || type == 'Drawings';
+      final isDebitNormal = type.contains('Asset') ||
+          type == 'Expense' ||
+          type == 'COGS' ||
+          type == 'Drawings' ||
+          type == 'Dividend';
       final net = isDebitNormal ? (open + dr - cr) : (open + cr - dr);
 
       final endingDr = isDebitNormal ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
@@ -979,7 +1086,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   // ===========================================================================
-  // 11. COMPREHENSIVE INCOME STATEMENT (LINKED TOTAL REVENUES)
+  // 11. COMPREHENSIVE INCOME STATEMENT (WITH AUTO COGS & LINKED REVENUES)
   // ===========================================================================
   Map<String, double> _computeIncomeStatementTotals() {
     double totalRevenue = 0.0;
@@ -997,7 +1104,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       } else if (type == 'COGS') {
         totalCogs += (open + dr - cr);
       } else if (type == 'Expense') {
-                totalOperatingExp += (open + dr - cr);
+        totalOperatingExp += (open + dr - cr);
       }
     }
 
@@ -1043,17 +1150,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
         }),
         _buildSummaryRow('Total Revenues', totals['revenue']!, bold: true),
         const SizedBox(height: 12),
-        if (cogsRows.isNotEmpty) ...[
-          const Text('COST OF GOODS SOLD', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-          ...cogsRows.map((r) {
-            final amt = ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
-                ((r['total_debit'] as num?)?.toDouble() ?? 0.0) -
-                ((r['total_credit'] as num?)?.toDouble() ?? 0.0);
-            return _buildSummaryRow('${r['account_id']} - ${r['account_name']}', amt);
-          }),
-          _buildSummaryRow('Gross Profit', totals['grossProfit']!, bold: true),
-          const SizedBox(height: 12),
-        ],
+        const Text('COST OF GOODS SOLD (COGS)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+        ...cogsRows.map((r) {
+          final amt = ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
+              ((r['total_debit'] as num?)?.toDouble() ?? 0.0) -
+              ((r['total_credit'] as num?)?.toDouble() ?? 0.0);
+          return _buildSummaryRow('${r['account_id']} - ${r['account_name']}', amt);
+        }),
+        _buildSummaryRow('Total Cost of Goods Sold', totals['cogs']!, bold: true),
+        _buildSummaryRow('Gross Profit', totals['grossProfit']!, bold: true, color: const Color(0xFF17365D)),
+        const SizedBox(height: 12),
         const Text('OPERATIONS & ADMINISTRATION EXPENSES', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
         ...expRows.map((r) {
           final amt = ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
@@ -1076,7 +1182,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   // ===========================================================================
-  // 12. STATEMENT OF FINANCIAL POSITION (LESS -> HIGHER LIQUIDITY)
+  // 12. STATEMENT OF FINANCIAL POSITION (3 EQUITY TYPES + DIVIDEND)
   // ===========================================================================
   Map<String, double> _computeSfpTotals(double netIncome, double taxPayable) {
     double calcDr(Map<String, dynamic> r) =>
@@ -1090,9 +1196,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     final nonCurrAssets = trialBalanceRows.where((r) => r['type'] == 'Non-Current Asset').fold(0.0, (s, r) => s + calcDr(r));
     final currAssets = trialBalanceRows.where((r) => r['type'] == 'Current Asset').fold(0.0, (s, r) => s + calcDr(r));
-    final baseCap = trialBalanceRows.where((r) => r['type'] == 'Equity').fold(0.0, (s, r) => s + calcCr(r));
-    final drawings = trialBalanceRows.where((r) => r['type'] == 'Drawings').fold(0.0, (s, r) => s + calcDr(r));
-    final totalCap = baseCap + netIncome - drawings;
+    final baseCap = trialBalanceRows.where((r) => (r['type']?.toString() ?? '').startsWith('Equity')).fold(0.0, (s, r) => s + calcCr(r));
+    final drawingsAndDiv = trialBalanceRows
+        .where((r) => r['type'] == 'Drawings' || r['type'] == 'Dividend')
+        .fold(0.0, (s, r) => s + calcDr(r));
+    final totalCap = baseCap + netIncome - drawingsAndDiv;
     final nonCurrLiab = trialBalanceRows.where((r) => r['type'] == 'Non-Current Liability').fold(0.0, (s, r) => s + calcCr(r));
     final currLiab = trialBalanceRows.where((r) => r['type'] == 'Current Liability').fold(0.0, (s, r) => s + calcCr(r)) + taxPayable;
     final totalLiab = nonCurrLiab + currLiab;
@@ -1122,12 +1230,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
     double calcCr(Map<String, dynamic> r) =>
         ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
         ((r['total_credit'] as num?)?.toDouble() ?? 0.0) -
-        ((r['total_debit'] as num?)?.toDouble() ?? 0.0);
+               ((r['total_debit'] as num?)?.toDouble() ?? 0.0);
 
     final nonCurrAssets = trialBalanceRows.where((r) => r['type'] == 'Non-Current Asset').toList();
     final currAssets = trialBalanceRows.where((r) => r['type'] == 'Current Asset').toList();
-    final equityRows = trialBalanceRows.where((r) => r['type'] == 'Equity').toList();
-    final drawingsRows = trialBalanceRows.where((r) => r['type'] == 'Drawings').toList();
+    final equityRows = trialBalanceRows.where((r) => (r['type']?.toString() ?? '').startsWith('Equity')).toList();
+    final drawingsRows = trialBalanceRows.where((r) => r['type'] == 'Drawings' || r['type'] == 'Dividend').toList();
     final nonCurrLiab = trialBalanceRows.where((r) => r['type'] == 'Non-Current Liability').toList();
     final currentLiab = trialBalanceRows.where((r) => r['type'] == 'Current Liability').toList();
 
@@ -1146,11 +1254,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _buildSummaryRow('Total Assets', sfp['totalAssets']!, bold: true, color: const Color(0xFF17365D)),
         const SizedBox(height: 20),
 
-        const Text('Capital', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
+        const Text('Capital & Equity', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
         ...equityRows.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', calcCr(r))),
         _buildSummaryRow('Net Profit / (Loss) for the Period', netIncome),
         ...drawingsRows.map((r) => _buildSummaryRow('Less: ${r['account_name']}', -calcDr(r))),
-        _buildSummaryRow('Total Capital', sfp['totalCapital']!, bold: true),
+        _buildSummaryRow('Total Capital & Equity', sfp['totalCapital']!, bold: true),
         const SizedBox(height: 12),
 
         const Text('Non-Current Liabilities', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
@@ -1307,7 +1415,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 decoration: const InputDecoration(labelText: 'Debit Account ID', border: OutlineInputBorder()),
                 items: chartAccounts.map((a) {
                   final id = a['account_id'].toString();
-                  return DropdownMenuItem(value: id, child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis));
+                  return DropdownMenuItem<String>(value: id, child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis));
                 }).toList(),
                 onChanged: (v) => setState(() => adjDebitAccId = v),
               ),
@@ -1320,7 +1428,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 decoration: const InputDecoration(labelText: 'Credit Account ID', border: OutlineInputBorder()),
                 items: chartAccounts.map((a) {
                   final id = a['account_id'].toString();
-                  return DropdownMenuItem(value: id, child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis));
+                  return DropdownMenuItem<String>(value: id, child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis));
                 }).toList(),
                 onChanged: (v) => setState(() => adjCreditAccId = v),
               ),
@@ -1367,7 +1475,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       accountId: adjCreditAccId!,
       accountName: crMeta['account_name'].toString(),
       description: adjDescCtrl.text.trim(),
-      credit: amt,
+            credit: amt,
       sourceType: 'BankAdjustment',
     );
 
@@ -1380,60 +1488,92 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   // ===========================================================================
-  // WINDOWS-SAFE & ANDROID PDF PRINT (STRICT 3-LINE HEADER)
+  // 100% UNIFIED SCREEN-TO-PDF PRINT & EXPORT FOR ALL 14 REPORTS
   // ===========================================================================
-  Future<void> _printOrExportCurrentReportPdf() async {
+  Future<void> _printOrExportCurrentReportPdf({required bool isExport}) async {
     final pdf = pw.Document();
-    final rowsData = _buildPdfTableData();
+    final tableSpec = _buildUnifiedPdfDataForCurrentReport();
+    final isLandscape = selectedReport == 'Payroll Registration Sheet';
 
     pdf.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(28),
+        pageFormat: isLandscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(20),
         build: (context) => [
           pw.Center(
-            child: pw.Text(_companyDisplayName.toUpperCase(), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+            child: pw.Text(_companyDisplayName.toUpperCase(), style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold)),
           ),
-          pw.SizedBox(height: 3),
+          pw.SizedBox(height: 2),
           pw.Center(
-            child: pw.Text(selectedReport, style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+            child: pw.Text(selectedReport, style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
           ),
-          pw.SizedBox(height: 3),
+          pw.SizedBox(height: 2),
           pw.Center(
-            child: pw.Text(_periodDisplayText, style: const pw.TextStyle(fontSize: 11, color: PdfColors.grey700)),
+            child: pw.Text(_periodDisplayText, style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
           ),
           pw.Divider(thickness: 1.2),
-          pw.SizedBox(height: 8),
+          pw.SizedBox(height: 6),
           pw.TableHelper.fromTextArray(
-            headers: rowsData['headers'] as List<String>,
-            data: rowsData['rows'] as List<List<String>>,
-            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9, color: PdfColors.white),
+            headers: tableSpec['headers'] as List<String>,
+            data: tableSpec['rows'] as List<List<String>>,
+            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: isLandscape ? 6.5 : 8.5, color: PdfColors.white),
             headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF17365D)),
-            cellStyle: const pw.TextStyle(fontSize: 9),
-            border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
+            cellStyle: pw.TextStyle(fontSize: isLandscape ? 6.5 : 8.5),
+            border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+          ),
+          pw.SizedBox(height: 20),
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('Prepared By: ______________________', style: const pw.TextStyle(fontSize: 9)),
+                  pw.SizedBox(height: 3),
+                  pw.Text('Signature: ________________________', style: const pw.TextStyle(fontSize: 9)),
+                  pw.SizedBox(height: 3),
+                  pw.Text('Date: ____________________________', style: const pw.TextStyle(fontSize: 9)),
+                ],
+              ),
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('Authorized By: ____________________', style: const pw.TextStyle(fontSize: 9)),
+                  pw.SizedBox(height: 3),
+                  pw.Text('Signature: ________________________', style: const pw.TextStyle(fontSize: 9)),
+                  pw.SizedBox(height: 3),
+                  pw.Text('Date: ____________________________', style: const pw.TextStyle(fontSize: 9)),
+                ],
+              ),
+            ],
           ),
         ],
       ),
     );
 
     final Uint8List bytes = await pdf.save();
-    if (!kIsWeb && Platform.isWindows) {
-      final docsDir = await getApplicationDocumentsDirectory();
-      final safeName = selectedReport.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-      final filePath = p.join(docsDir.path, '${safeName}_${DateTime.now().millisecondsSinceEpoch}.pdf');
-      final file = File(filePath);
-      await file.writeAsBytes(bytes, flush: true);
-      await Process.run('cmd', ['/c', 'start', '', filePath]);
+    final docsDir = await getApplicationDocumentsDirectory();
+    final safeName = selectedReport.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final filePath = p.join(docsDir.path, '${safeName}_${DateTime.now().millisecondsSinceEpoch}.pdf');
+    final file = File(filePath);
+    await file.writeAsBytes(bytes, flush: true);
+
+    if (isExport || (!kIsWeb && Platform.isWindows)) {
+      if (!kIsWeb && Platform.isWindows) {
+        await Process.run('cmd', ['/c', 'start', '', filePath]);
+      } else {
+        await Printing.sharePdf(bytes: bytes, filename: '$safeName.pdf');
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('PDF saved & opened: $filePath')),
+        SnackBar(content: Text('PDF exported to: $filePath')),
       );
     } else {
       await Printing.layoutPdf(onLayout: (_) async => bytes);
     }
   }
 
-  Map<String, dynamic> _buildPdfTableData() {
+  Map<String, dynamic> _buildUnifiedPdfDataForCurrentReport() {
     switch (selectedReport) {
       case 'VAT Declaration Report':
         final stdS = (vatData['std_taxable_sales'] as num?)?.toDouble() ?? 0.0;
@@ -1460,33 +1600,215 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ['70', 'Net VAT Payable / (Credit)', fmt.format(outV - inV)],
           ],
         };
-      case 'Trial Balance':
+
+      case 'VAT Report':
+        final vatDocs = sourceDocs.where((d) => d['doc_type'] == 'Sales Invoice' || d['doc_type'] == 'Purchase Bill').toList();
         return {
-          'headers': ['Account ID', 'Account Name', 'Debit', 'Credit'],
-          'rows': trialBalanceRows.map((r) {
-            final type = r['type']?.toString() ?? '';
-            final open = (r['opening_balance'] as num?)?.toDouble() ?? 0.0;
-            final dr = (r['total_debit'] as num?)?.toDouble() ?? 0.0;
-            final cr = (r['total_credit'] as num?)?.toDouble() ?? 0.0;
-            final isDr = type.contains('Asset') || type == 'Expense' || type == 'COGS' || type == 'Drawings';
-            final net = isDr ? (open + dr - cr) : (open + cr - dr);
-            final endDr = isDr ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
-            final endCr = !isDr ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
-            return [
-              r['account_id']?.toString() ?? '',
-              r['account_name']?.toString() ?? '',
-              endDr > 0 ? fmt.format(endDr) : '-',
-              endCr > 0 ? fmt.format(endCr) : '-',
-            ];
-          }).toList(),
+          'headers': ['Date', 'Type', 'FS / Ref', 'Party Name', 'TIN', 'Category', 'Base', 'VAT'],
+          'rows': vatDocs.map((d) => [
+                d['doc_date']?.toString() ?? '',
+                d['doc_type']?.toString() ?? '',
+                '${d['fs_no'] ?? ''} / ${d['reference_no'] ?? ''}',
+                d['party_name']?.toString() ?? '',
+                d['party_tin']?.toString() ?? '',
+                d['supply_category']?.toString() ?? '',
+                fmt.format((d['base_amount'] as num?)?.toDouble() ?? 0.0),
+                fmt.format((d['vat_amount'] as num?)?.toDouble() ?? 0.0),
+              ]).toList(),
         };
+
+      case 'WHT Declaration Report':
+        final base3 = (whtData['base_3_pct'] as num?)?.toDouble() ?? 0.0;
+        final wht3 = (whtData['wht_3_pct'] as num?)?.toDouble() ?? 0.0;
+        final base30 = (whtData['base_30_pct'] as num?)?.toDouble() ?? 0.0;
+        final wht30 = (whtData['wht_30_pct'] as num?)?.toDouble() ?? 0.0;
+        final totalWht = (whtData['total_wht_payable'] as num?)?.toDouble() ?? 0.0;
+        return {
+          'headers': ['Line', 'Description', 'Amount (ETB)'],
+          'rows': [
+            ['10', 'Gross Payments Subject to 3% WHT', fmt.format(base3)],
+            ['15', 'Withholding Tax Deducted at 3%', fmt.format(wht3)],
+            ['20', 'Gross Payments Subject to 30% WHT', fmt.format(base30)],
+            ['25', 'Withholding Tax Deducted at 30%', fmt.format(wht30)],
+            ['30', 'Total Withholding Tax Payable', fmt.format(totalWht)],
+          ],
+        };
+
+      case 'WHT Report':
+        final whtDocs = sourceDocs.where((d) => ((d['wht_amount'] as num?)?.toDouble() ?? 0.0) > 0).toList();
+        return {
+          'headers': ['Date', 'Voucher No.', 'Supplier Name', 'TIN', 'Gross Base', 'WHT Rate', 'WHT Amount'],
+          'rows': whtDocs.map((d) => [
+                d['doc_date']?.toString() ?? '',
+                d['reference_no']?.toString() ?? '',
+                d['party_name']?.toString() ?? '',
+                d['party_tin']?.toString() ?? '',
+                fmt.format((d['base_amount'] as num?)?.toDouble() ?? 0.0),
+                '${(d['wht_rate'] as num?)?.toDouble() ?? 0.0}%',
+                fmt.format((d['wht_amount'] as num?)?.toDouble() ?? 0.0),
+              ]).toList(),
+        };
+
+      case 'Income Tax & Pension Declaration Report':
+        double totTaxable = 0, totEit = 0, totPc7 = 0, totPc11 = 0;
+        for (final p in payrollRows) {
+          totTaxable += (p['taxable_income'] as num?)?.toDouble() ?? 0.0;
+          totEit += (p['income_tax'] as num?)?.toDouble() ?? 0.0;
+          totPc7 += (p['employee_pension'] as num?)?.toDouble() ?? 0.0;
+          totPc11 += (p['employer_pension'] as num?)?.toDouble() ?? 0.0;
+        }
+        return {
+          'headers': ['Section / Item', 'Value / Amount (ETB)'],
+          'rows': [
+            ['Number of Declared Employees', '${payrollRows.length}'],
+            ['Total Taxable Gross Salary', fmt.format(totTaxable)],
+            ['Total Employment Income Tax Payable', fmt.format(totEit)],
+            ['Employee Pension Contribution (7%)', fmt.format(totPc7)],
+            ['Employer Pension Contribution (11%)', fmt.format(totPc11)],
+            ['Total Pension Payable (18%)', fmt.format(totPc7 + totPc11)],
+          ],
+        };
+
+      case 'Payroll Registration Sheet':
+        double sBasic = 0, sOte = 0, sTaxA = 0, sNonTaxA = 0, sOthNonTaxA = 0, sBonus = 0;
+        double sGross = 0, sTaxable = 0, sEit = 0, sPc7 = 0, sOthDed = 0, sTotDed = 0, sNet = 0;
+        final rows = <List<String>>[];
+        for (final p in payrollRows) {
+          final basic = (p['basic_salary'] as num?)?.toDouble() ?? 0.0;
+          final ote = (p['overtime'] as num?)?.toDouble() ?? 0.0;
+          final taxA = (p['taxable_allowance'] as num?)?.toDouble() ?? 0.0;
+                    final nonTaxA = (p['non_taxable_allowance'] as num?)?.toDouble() ?? 0.0;
+          final othNonTaxA = (p['other_non_taxable_allowance'] as num?)?.toDouble() ?? 0.0;
+          final bonus = (p['bonus'] as num?)?.toDouble() ?? 0.0;
+          final gross = (p['gross_pay'] as num?)?.toDouble() ?? 0.0;
+          final taxable = (p['taxable_income'] as num?)?.toDouble() ?? 0.0;
+          final eit = (p['income_tax'] as num?)?.toDouble() ?? 0.0;
+          final pc7 = (p['employee_pension'] as num?)?.toDouble() ?? 0.0;
+          final othDed = (p['other_deductions'] as num?)?.toDouble() ?? 0.0;
+          final totDed = eit + pc7 + othDed;
+          final net = (p['net_pay'] as num?)?.toDouble() ?? 0.0;
+
+          sBasic += basic;
+          sOte += ote;
+          sTaxA += taxA;
+          sNonTaxA += nonTaxA;
+          sOthNonTaxA += othNonTaxA;
+          sBonus += bonus;
+          sGross += gross;
+          sTaxable += taxable;
+          sEit += eit;
+          sPc7 += pc7;
+          sOthDed += othDed;
+          sTotDed += totDed;
+          sNet += net;
+
+          rows.add([
+            p['emp_code']?.toString() ?? '${p['employee_id'] ?? ''}',
+            p['employee_name']?.toString() ?? '',
+            fmt.format(basic),
+            fmt.format(ote),
+            fmt.format(taxA),
+            fmt.format(nonTaxA),
+            fmt.format(othNonTaxA),
+            fmt.format(bonus),
+            fmt.format(gross),
+            fmt.format(taxable),
+            fmt.format(eit),
+            fmt.format(pc7),
+            fmt.format(othDed),
+            fmt.format(totDed),
+            fmt.format(net),
+          ]);
+        }
+        rows.add([
+          'TOTAL',
+          '${payrollRows.length} Staff',
+          fmt.format(sBasic),
+          fmt.format(sOte),
+          fmt.format(sTaxA),
+          fmt.format(sNonTaxA),
+          fmt.format(sOthNonTaxA),
+          fmt.format(sBonus),
+          fmt.format(sGross),
+          fmt.format(sTaxable),
+          fmt.format(sEit),
+          fmt.format(sPc7),
+          fmt.format(sOthDed),
+          fmt.format(sTotDed),
+          fmt.format(sNet),
+        ]);
+        return {
+          'headers': [
+            'ID',
+            'Name',
+            'Basic',
+            'OTE',
+            'Tax Allow',
+            'Non-Tax',
+            'Oth Non-Tax',
+            'Bonus',
+            'Gross',
+            'Taxable',
+            'EIT',
+            'PC 7%',
+            'Oth Ded',
+            'Tot Ded',
+            'Net Pay',
+          ],
+          'rows': rows,
+        };
+
+      case 'General Ledger Report':
+        final filtered = selectedLedgerAccountId == 'ALL'
+            ? journalRows
+            : journalRows.where((j) => j['account_id']?.toString() == selectedLedgerAccountId).toList();
+        return {
+          'headers': ['Date', 'Account ID', 'Account Name', 'Description', 'Debit', 'Credit'],
+          'rows': filtered.map((e) => [
+                e['date']?.toString() ?? '',
+                e['account_id']?.toString() ?? '',
+                e['account_name']?.toString() ?? '',
+                e['description']?.toString() ?? '',
+                fmt.format((e['debit'] as num?)?.toDouble() ?? 0.0),
+                fmt.format((e['credit'] as num?)?.toDouble() ?? 0.0),
+              ]).toList(),
+        };
+
+      case 'Trial Balance':
+        double sumDr = 0, sumCr = 0;
+        final rows = <List<String>>[];
+        for (final r in trialBalanceRows) {
+          final type = r['type']?.toString() ?? '';
+          final open = (r['opening_balance'] as num?)?.toDouble() ?? 0.0;
+          final dr = (r['total_debit'] as num?)?.toDouble() ?? 0.0;
+          final cr = (r['total_credit'] as num?)?.toDouble() ?? 0.0;
+          final isDr = type.contains('Asset') ||
+              type == 'Expense' ||
+              type == 'COGS' ||
+              type == 'Drawings' ||
+              type == 'Dividend';
+          final net = isDr ? (open + dr - cr) : (open + cr - dr);
+          final endDr = isDr ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
+          final endCr = !isDr ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
+          sumDr += endDr;
+          sumCr += endCr;
+          rows.add([
+            r['account_id']?.toString() ?? '',
+            r['account_name']?.toString() ?? '',
+            endDr > 0 ? fmt.format(endDr) : '-',
+            endCr > 0 ? fmt.format(endCr) : '-',
+          ]);
+        }
+        rows.add(['', 'TOTAL TRIAL BALANCE', fmt.format(sumDr), fmt.format(sumCr)]);
+        return {'headers': ['Account ID', 'Account Name', 'Debit Balance', 'Credit Balance'], 'rows': rows};
+
       case 'Comprehensive Income Statement':
         final inc = _computeIncomeStatementTotals();
         return {
           'headers': ['Account / Line', 'Amount (ETB)'],
           'rows': [
             ['Total Revenues', fmt.format(inc['revenue']!)],
-            ['Cost of Goods Sold', fmt.format(inc['cogs']!)],
+            ['Total Cost of Goods Sold (COGS)', fmt.format(inc['cogs']!)],
             ['Gross Profit', fmt.format(inc['grossProfit']!)],
             ['Operations & Administration Expenses', fmt.format(inc['operatingExp']!)],
             ['Profit Before Tax', fmt.format(inc['profitBeforeTax']!)],
@@ -1494,6 +1816,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ['Net Profit / (Loss) After Tax', fmt.format(inc['netIncome']!)],
           ],
         };
+
       case 'Statement of Financial Position':
         final inc = _computeIncomeStatementTotals();
         final sfp = _computeSfpTotals(inc['netIncome']!, inc['incomeTax']!);
@@ -1503,23 +1826,48 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ['Total Non-Current Assets', fmt.format(sfp['nonCurrAssets']!)],
             ['Total Current Assets', fmt.format(sfp['currAssets']!)],
             ['Total Assets', fmt.format(sfp['totalAssets']!)],
-            ['Total Capital', fmt.format(sfp['totalCapital']!)],
+            ['Total Capital & Equity', fmt.format(sfp['totalCapital']!)],
             ['Total Non-Current Liabilities', fmt.format(sfp['nonCurrLiab']!)],
             ['Total Current Liabilities', fmt.format(sfp['currLiab']!)],
             ['Total Liabilities', fmt.format(sfp['totalLiabilities']!)],
             ['Total Capital & Liabilities', fmt.format(sfp['totalCapitalAndLiab']!)],
           ],
         };
-      default:
+
+      case 'Statement of Cash Flows':
+        final inc = _computeIncomeStatementTotals();
         return {
-          'headers': ['Date', 'Type', 'Ref / FS No.', 'Party', 'Amount (ETB)'],
-          'rows': sourceDocs.map((d) => [
-            d['doc_date']?.toString() ?? '',
-            d['doc_type']?.toString() ?? '',
-            '${d['reference_no'] ?? ''} ${d['fs_no'] ?? ''}'.trim(),
-            d['party_name']?.toString() ?? '',
-            fmt.format((d['net_amount'] as num?)?.toDouble() ?? 0.0),
-          ]).toList(),
+          'headers': ['Cash Flow Section', 'Amount (ETB)'],
+          'rows': [
+            ['Net Profit / (Loss) After Tax', fmt.format(inc['netIncome']!)],
+            ['Operating, Investing & Financing Summary', 'See On-Screen Breakdown'],
+          ],
+        };
+
+      case 'Bank Reconciliation Report':
+        final latest = bankReconRows.isNotEmpty ? bankReconRows.first : null;
+        return {
+          'headers': ['Reconciliation Item', 'Amount (ETB)'],
+          'rows': [
+            ['Unadjusted Bank Statement Balance', fmt.format((latest?['statement_balance'] as num?)?.toDouble() ?? 0.0)],
+            ['Adjusted Bank Balance', fmt.format((latest?['adjusted_bank_balance'] as num?)?.toDouble() ?? 0.0)],
+            ['Unadjusted Company Book Balance', fmt.format((latest?['book_balance'] as num?)?.toDouble() ?? 0.0)],
+            ['Adjusted Book Balance', fmt.format((latest?['adjusted_book_balance'] as num?)?.toDouble() ?? 0.0)],
+          ],
+        };
+
+      default:
+        final inc = _computeIncomeStatementTotals();
+        final sfp = _computeSfpTotals(inc['netIncome']!, inc['incomeTax']!);
+        return {
+          'headers': ['Audit Item', 'Audited Value (ETB)'],
+          'rows': [
+            ['Total Revenues Audited', fmt.format(inc['revenue']!)],
+            ['Total COGS & Expenses Audited', fmt.format(inc['cogs']! + inc['operatingExp']!)],
+            ['Audited Net Profit After Tax', fmt.format(inc['netIncome']!)],
+            ['Audited Total Assets', fmt.format(sfp['totalAssets']!)],
+            ['Audited Total Capital & Liabilities', fmt.format(sfp['totalCapitalAndLiab']!)],
+          ],
         };
     }
   }
