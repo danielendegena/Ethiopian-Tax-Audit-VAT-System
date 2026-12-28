@@ -827,4 +827,538 @@ class _PeachtreeMainWorkspaceState extends State<PeachtreeMainWorkspace> {
       _openScreen(const AccountingTasksScreen(initialTabIndex: 1));
     }
   }
-  
+   // ===========================================================================
+  // TOP SUMMARY CARDS & 7 INTERACTIVE PEACHTREE WORKFLOW DIAGRAMS
+  // ===========================================================================
+  Widget _buildTopSummaryCards() {
+    return Wrap(
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        _kpiCard('Cash & Bank Balance', totalCash, Icons.account_balance_wallet, const Color(0xFF087E6B)),
+        _kpiCard('Accounts Receivable', totalAR, Icons.call_received, const Color(0xFF17365D)),
+        _kpiCard('Accounts Payable', totalAP, Icons.call_made, const Color(0xFFB45309)),
+        _kpiCard('Net VAT Payable (Month)', netVatPayable, Icons.receipt_long,
+            netVatPayable >= 0 ? const Color(0xFFB91C1C) : const Color(0xFF047857)),
+      ],
+    );
+  }
+
+  Widget _kpiCard(String title, double amount, IconData icon, Color accent) {
+    return Container(
+      width: 230,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border(left: BorderSide(color: accent, width: 5)),
+        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2))],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: accent, size: 18),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${fmt.format(amount)} ETB',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: accent),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSelectedCenterFlowchart() {
+    switch (selectedCenterIndex) {
+      case 0:
+        return _flowchartLayout(
+          'Business Status & Executive Overview',
+          'Quick access to core accounting cycles, Ethiopian tax declarations, and financial statements.',
+          [
+            _flowNode('Company Setup\n(11 Entities + Auto COA)', Icons.business, const Color(0xFF17365D), () => _showCompanySetupDialog(isNewCompany: false)),
+            _flowArrow(),
+            _flowNode('Chart of Accounts\n(Peachtree +3 IDs)', Icons.account_tree, const Color(0xFF087E6B), () => _openScreen(const MaintainScreen(initialTabIndex: 0))),
+            _flowArrow(),
+            _flowNode('General Journal &\nAdjusting Entry', Icons.edit_note, const Color(0xFF1E40AF), () => _openScreen(const AccountingTasksScreen(initialTabIndex: 0))),
+            _flowArrow(),
+            _flowNode('16 Financial &\nTax Reports', Icons.bar_chart, const Color(0xFF047857), () => _openScreen(const ReportsScreen())),
+          ],
+        );
+      case 1:
+        return _flowchartLayout(
+          'Customers & Sales Workflow (Accounts Receivable)',
+          'Manage customers, issue VAT/WHT invoices, track orders, and collect payments.',
+          [
+            _flowNode('1. Customers &\nDefaults', Icons.people, const Color(0xFF17365D), () => _openScreen(const MaintainScreen(initialTabIndex: 1))),
+            _flowArrow(),
+            _flowNode('2. Sales Orders', Icons.assignment, const Color(0xFF0F766E), () => _openScreen(const SalesScreen(initialTabIndex: 1))),
+            _flowArrow(),
+            _flowNode('3. Sales Invoices\n(15% VAT & QR)', Icons.receipt_long, const Color(0xFF087E6B), () => _openScreen(const SalesScreen(initialTabIndex: 0))),
+            _flowArrow(),
+            _flowNode('4. Receive Money\n(Receipt Voucher)', Icons.payments, const Color(0xFF047857), () => _openScreen(const SalesScreen(initialTabIndex: 2))),
+          ],
+        );
+      case 2:
+        return _flowchartLayout(
+          'Vendors & Purchases Workflow (Accounts Payable)',
+          'Manage suppliers, track 3% / 30% WHT, record bills, and disburse payments.',
+          [
+            _flowNode('1. Vendors &\nDefaults', Icons.store, const Color(0xFF17365D), () => _openScreen(const MaintainScreen(initialTabIndex: 2))),
+            _flowArrow(),
+            _flowNode('2. Purchase Orders', Icons.assignment_add, const Color(0xFFB45309), () => _openScreen(const PurchaseScreen(initialTabIndex: 1))),
+            _flowArrow(),
+            _flowNode('3. Purchase Bills\n(Input VAT & WHT)', Icons.shopping_cart, const Color(0xFF9A3412), () => _openScreen(const PurchaseScreen(initialTabIndex: 0))),
+            _flowArrow(),
+            _flowNode('4. Pay Bills\n(Payment Voucher)', Icons.account_balance_wallet, const Color(0xFF7C2D12), () => _openScreen(const PurchaseScreen(initialTabIndex: 2))),
+          ],
+        );
+      case 3:
+        return _flowchartLayout(
+          'Inventory & Fixed Assets Management',
+          'Track perpetual stock, automatic COGS, and annual/month-end fixed asset depreciation.',
+          [
+            _flowNode('1. Inventory Items\n& Cost of Sale', Icons.inventory_2, const Color(0xFF087E6B), () => _openScreen(const MaintainScreen(initialTabIndex: 3))),
+            _flowArrow(),
+            _flowNode('2. Receive Stock\n(Purchases)', Icons.add_shopping_cart, const Color(0xFF17365D), () => _openScreen(const PurchaseScreen(initialTabIndex: 0))),
+            _flowArrow(),
+            _flowNode('3. Fixed Assets\n(Annual Rate %)', Icons.business_center, const Color(0xFF1E40AF), () => _openScreen(const MaintainScreen(initialTabIndex: 5))),
+            _flowArrow(),
+            _flowNode('4. Trial Balance &\nAsset Valuation', Icons.balance, const Color(0xFF047857), () => _openScreen(const ReportsScreen(initialReport: 'Trial Balance'))),
+          ],
+        );
+      case 4:
+        return _flowchartLayout(
+          'Employees & Ethiopian Payroll Cycle',
+          'Compute progressive EIT (0%-35%), 7% & 11% pension, allowances, and 2 Dr / 4 Cr GL posting.',
+          [
+            _flowNode('1. Employees &\nAllowances', Icons.badge, const Color(0xFF17365D), () => _openScreen(const MaintainScreen(initialTabIndex: 4))),
+            _flowArrow(),
+            _flowNode('2. Payroll Sheet\n(15 Columns)', Icons.table_chart, const Color(0xFF087E6B), () => _openScreen(const PayrollScreen())),
+            _flowArrow(),
+            _flowNode('3. Income Tax &\nPension Form', Icons.account_balance, const Color(0xFFB91C1C), () => _openScreen(const ReportsScreen(initialReport: 'Income Tax & Pension Declaration Report'))),
+            _flowArrow(),
+            _flowNode('4. Payroll Report\nPrint / PDF', Icons.print, const Color(0xFF047857), () => _openScreen(const ReportsScreen(initialReport: 'Payroll Registration Sheet'))),
+          ],
+        );
+      case 5:
+        return _flowchartLayout(
+          'Banking & General Ledger Cycle',
+          'Record 5-column adjusting entries, reconcile bank statements, and inspect full ledger accounts.',
+          [
+            _flowNode('1. Chart of Accounts\n(18 Peachtree Types)', Icons.account_tree, const Color(0xFF17365D), () => _openScreen(const MaintainScreen(initialTabIndex: 0))),
+            _flowArrow(),
+            _flowNode('2. General & Adjusting\nJournal (5-Col)', Icons.edit_note, const Color(0xFF1E40AF), () => _openScreen(const AccountingTasksScreen(initialTabIndex: 0))),
+            _flowArrow(),
+            _flowNode('3. Bank\nReconciliation', Icons.account_balance, const Color(0xFF087E6B), () => _openScreen(const AccountingTasksScreen(initialTabIndex: 1))),
+            _flowArrow(),
+            _flowNode('4. General Ledger\n(8-Col Report)', Icons.menu_book, const Color(0xFF047857), () => _openScreen(const ReportsScreen(initialReport: 'General Ledger Report'))),
+          ],
+        );
+      default:
+        return _flowchartLayout(
+          'IFRS Financial Statements, Tax Declarations & Audit Reports',
+          'All 16 financial, tax, and audit reports with unified Screen-to-PDF printing and export.',
+          [
+            _flowNode('VAT & WHT\nDeclarations', Icons.receipt, const Color(0xFFB91C1C), () => _openScreen(const ReportsScreen(initialReport: 'VAT Declaration Report'))),
+            _flowArrow(),
+            _flowNode('Trial Balance &\nIncome Statement', Icons.analytics, const Color(0xFF17365D), () => _openScreen(const ReportsScreen(initialReport: 'Comprehensive Income Statement'))),
+            _flowArrow(),
+            _flowNode('Financial Position &\nCash Flows', Icons.account_balance, const Color(0xFF087E6B), () => _openScreen(const ReportsScreen(initialReport: 'Statement of Financial Position'))),
+            _flowArrow(),
+            _flowNode('VAT, WHT & General\nAudit Reports', Icons.verified, const Color(0xFF047857), () => _openScreen(const ReportsScreen(initialReport: 'General Audit Report'))),
+          ],
+        );
+    }
+  }
+
+  Widget _flowchartLayout(String title, String subtitle, List<Widget> flowItems) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+        const SizedBox(height: 4),
+        Text(subtitle, style: const TextStyle(fontSize: 13, color: Colors.black54)),
+        const Divider(height: 24),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: flowItems),
+        ),
+      ],
+    );
+  }
+
+  Widget _flowNode(String label, IconData icon, Color color, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: 170,
+        height: 115,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color, width: 1.5),
+        ),
+                child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: color, size: 30),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: color),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _flowArrow() {
+    return const Padding(
+      padding: EdgeInsets.symmetric(horizontal: 8),
+      child: Icon(Icons.arrow_forward_rounded, color: Colors.black45, size: 28),
+    );
+  }
+
+  // ===========================================================================
+  // PEACHTREE USER SECURITY & ROLE-BASED PASSWORDS MANAGER
+  // ===========================================================================
+  Future<void> _showUserSecurityManagerDialog() async {
+    final userCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final fullCtrl = TextEditingController();
+    String selectedRole = 'Accountant';
+
+    const roles = [
+      'Admin',
+      'Accountant',
+      'A/R Representative',
+      'A/P Representative',
+      'Payroll Officer',
+      'Auditor (View Only)',
+    ];
+
+    List<Map<String, dynamic>> users = await dbHelper.getAllUsers();
+    if (!mounted) return;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('User Security & Role-Based Passwords'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: userCtrl,
+                    decoration: const InputDecoration(labelText: 'Username (e.g., Accountant1, Cashier)', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: fullCtrl,
+                    decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: selectedRole,
+                    decoration: const InputDecoration(labelText: 'Peachtree Access Role', border: OutlineInputBorder()),
+                    items: roles.map((r) => DropdownMenuItem<String>(value: r, child: Text(r))).toList(),
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => selectedRole = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'User Password', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      if (userCtrl.text.trim().isEmpty || passCtrl.text.trim().isEmpty) return;
+                      await dbHelper.saveUserAccount(
+                        username: userCtrl.text.trim(),
+                        password: passCtrl.text.trim(),
+                        role: selectedRole,
+                        fullName: fullCtrl.text.trim(),
+                      );
+                      users = await dbHelper.getAllUsers();
+                      userCtrl.clear();
+                      passCtrl.clear();
+                      fullCtrl.clear();
+                      setDialogState(() {});
+                    },
+                    icon: const Icon(Icons.person_add),
+                    label: const Text('Save / Update User Role'),
+                  ),
+                  const Divider(height: 20),
+                  ...users.map((u) => ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.verified_user, color: Color(0xFF17365D)),
+                        title: Text('${u['username']} (${u['role']})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text('Full Name: ${u['full_name'] ?? '-'}'),
+                        trailing: u['username'] == 'Admin'
+                            ? const Text('Primary Admin', style: TextStyle(fontSize: 11, color: Colors.teal))
+                            : IconButton(
+                                icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                onPressed: () async {
+                                  await dbHelper.deleteUserAccount(u['id'] as int);
+                                  users = await dbHelper.getAllUsers();
+                                  setDialogState(() {});
+                                },
+                              ),
+                      )),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // MULTI-COMPANY SWITCHER & COMPANY SETUP (11 BUSINESS ENTITIES + AUTO COA)
+  // ===========================================================================
+  Future<void> _showSwitchCompanyDialog() async {
+    final companies = await dbHelper.getAllCompanies();
+    final activeId = await dbHelper.getActiveCompanyId();
+    if (!mounted) return;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Switch / Open Company'),
+        content: SizedBox(
+          width: 440,
+          child: companies.isEmpty
+              ? const Text('No companies created yet. Tap "Create New Company" below.')
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: companies.length,
+                  itemBuilder: (context, idx) {
+                    final c = companies[idx];
+                    final isCurrent = c['id'] == activeId;
+                    return ListTile(
+                      leading: Icon(
+                        isCurrent ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                        color: const Color(0xFF17365D),
+                      ),
+                      title: Text(c['name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: Text('TIN: ${c['tin']} | ${c['entity_type']}'),
+                      onTap: () async {
+                        await dbHelper.setActiveCompanyId(c['id'] as int);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _refreshDashboard();
+                      },
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _showCompanySetupDialog(isNewCompany: true);
+            },
+            child: const Text('+ Create New Company'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  void _showCompanySetupDialog({required bool isNewCompany}) {
+    final existing = isNewCompany ? null : company;
+    final nameCtrl = TextEditingController(text: existing?['name']?.toString() ?? '');
+    final tinCtrl = TextEditingController(text: existing?['tin']?.toString() ?? '');
+    final vatCtrl = TextEditingController(text: existing?['vat_number']?.toString() ?? '');
+    final addrCtrl = TextEditingController(text: existing?['address']?.toString() ?? '');
+    final phoneCtrl = TextEditingController(text: existing?['phone']?.toString() ?? '');
+
+    const entityOptions = [
+      'Sole Proprietorship',
+      'Private Limited Company (PLC)',
+      'Share Company (S.C.)',
+      'Partnership',
+      'Public Sector / Government Enterprise',
+      'Non-Governmental Organization (NGO)',
+      'Construction Enterprise',
+      'Manufacturing Industry',
+      'Import & Export Enterprise',
+      'Service & Consultancy Enterprise',
+      'Cooperative / Union',
+    ];
+
+    final rawEntity = existing?['entity_type']?.toString() ?? 'Private Limited Company (PLC)';
+    String selectedEntity = entityOptions.contains(rawEntity) ? rawEntity : 'Private Limited Company (PLC)';
+    String selectedTaxCat = existing?['tax_category']?.toString() ?? 'Category A';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(isNewCompany ? 'Create New Company Profile' : 'Company Setup & Ethiopian Tax Profile'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Legal Company / Organization Name', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: tinCtrl,
+                  decoration: const InputDecoration(labelText: 'TIN Number (10 Digits)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: vatCtrl,
+                  decoration: const InputDecoration(labelText: 'VAT Registration Number', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: selectedEntity,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                                        labelText: 'Business Entity Type (Auto-Loads +3 Spaced COA)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: entityOptions
+                      .map((e) => DropdownMenuItem<String>(value: e, child: Text(e, overflow: TextOverflow.ellipsis)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => selectedEntity = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: selectedTaxCat,
+                  decoration: const InputDecoration(labelText: 'Taxpayer Category', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem<String>(value: 'Category A', child: Text('Category A (30% Profit Tax)')),
+                    DropdownMenuItem<String>(value: 'Category B', child: Text('Category B (2% - 9% Turnover Tax)')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => selectedTaxCat = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: addrCtrl,
+                  decoration: const InputDecoration(labelText: 'City / Sub-City / Woreda', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: phoneCtrl,
+                  decoration: const InputDecoration(labelText: 'Official Phone Number', border: OutlineInputBorder()),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                final payload = {
+                  'name': nameCtrl.text.trim(),
+                  'tin': tinCtrl.text.trim(),
+                  'vat_number': vatCtrl.text.trim(),
+                  'entity_type': selectedEntity,
+                  'tax_category': selectedTaxCat,
+                  'address': addrCtrl.text.trim(),
+                  'phone': phoneCtrl.text.trim(),
+                  'fiscal_year': 'Hamle 1 - Sene 30',
+                };
+                if (isNewCompany) {
+                  await dbHelper.addNewCompanyProfile(payload);
+                } else {
+                  await dbHelper.saveCompanyProfile(payload);
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+                _refreshDashboard();
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Company Saved & Full +3 Spaced Chart of Accounts Loaded for $selectedEntity!')),
+                );
+              },
+              child: const Text('Save Company'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // DATABASE BACKUP & RESTORE
+  // ===========================================================================
+  Future<void> _backupDatabase() async {
+    try {
+      final db = await dbHelper.database;
+      final dbPath = db.path;
+      final backupPath = '${dbPath}_backup_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.db';
+      await File(dbPath).copy(backupPath);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Database backed up to: $backupPath')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Backup failed: $e')));
+    }
+  }
+
+  Future<void> _restoreDatabase() async {
+    final pathCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore Database (.db)'),
+        content: TextField(
+          controller: pathCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Enter Full Backup File Path (.db)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () async {
+              final src = File(pathCtrl.text.trim());
+              if (!await src.exists()) return;
+              final db = await dbHelper.database;
+              final destPath = db.path;
+              await db.close();
+              await src.copy(destPath);
+              if (ctx.mounted) Navigator.pop(ctx);
+              _refreshDashboard();
+            },
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
