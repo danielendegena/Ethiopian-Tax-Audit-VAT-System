@@ -364,7 +364,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'IFRS • IPSAS • Peachtree Role Security',
+                    'IFRS • IPSAS • Role-Based Security'
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                   const SizedBox(height: 18),
@@ -571,7 +571,7 @@ class _PeachtreeMainWorkspaceState extends State<PeachtreeMainWorkspace> {
                       const PopupMenuItem(value: 'new_company', child: Text('Create New Company (Add Company)')),
                       const PopupMenuItem(value: 'switch_company', child: Text('Switch / Open Company')),
                       const PopupMenuDivider(),
-                      const PopupMenuItem(value: 'users', child: Text('User Security & Passwords (Peachtree Roles)')),
+                      const PopupMenuItem(value: 'users', child: Text('User Security & Passwords (Role-Based)'
                       const PopupMenuDivider(),
                       const PopupMenuItem(value: 'backup', child: Text('Backup Database (.db)')),
                       const PopupMenuItem(value: 'restore', child: Text('Restore Database (.db)')),
@@ -579,7 +579,7 @@ class _PeachtreeMainWorkspaceState extends State<PeachtreeMainWorkspace> {
                       const PopupMenuItem(value: 'logout', child: Text('Switch User / Logout')),
                     ], _handleFileMenu),
                     _buildTopMenuButton('Maintain', [
-                      const PopupMenuItem(value: 'coa', child: Text('Chart of Accounts (Peachtree Types & +3 IDs)')),
+                      const PopupMenuItem(value: 'coa', child: Text('Chart of Accounts (Standard Types & +3 IDs)'
                       const PopupMenuItem(value: 'cust', child: Text('Customers / Prospects & Defaults')),
                       const PopupMenuItem(value: 'vend', child: Text('Vendors / Suppliers & Defaults')),
                       const PopupMenuItem(value: 'inv', child: Text('Inventory & Services')),
@@ -885,7 +885,7 @@ class _PeachtreeMainWorkspaceState extends State<PeachtreeMainWorkspace> {
           [
             _flowNode('Company Setup\n(11 Entities + Auto COA)', Icons.business, const Color(0xFF17365D), () => _showCompanySetupDialog(isNewCompany: false)),
             _flowArrow(),
-            _flowNode('Chart of Accounts\n(Peachtree +3 IDs)', Icons.account_tree, const Color(0xFF087E6B), () => _openScreen(const MaintainScreen(initialTabIndex: 0))),
+            _flowNode('Chart of Accounts (Standard Types & +3 IDs)' Icons.account_tree, const Color(0xFF087E6B), () => _openScreen(const MaintainScreen(initialTabIndex: 0))),
             _flowArrow(),
             _flowNode('General Journal &\nAdjusting Entry', Icons.edit_note, const Color(0xFF1E40AF), () => _openScreen(const AccountingTasksScreen(initialTabIndex: 0))),
             _flowArrow(),
@@ -953,7 +953,7 @@ class _PeachtreeMainWorkspaceState extends State<PeachtreeMainWorkspace> {
           'Banking & General Ledger Cycle',
           'Record 5-column adjusting entries, reconcile bank statements, and inspect full ledger accounts.',
           [
-            _flowNode('1. Chart of Accounts\n(18 Peachtree Types)', Icons.account_tree, const Color(0xFF17365D), () => _openScreen(const MaintainScreen(initialTabIndex: 0))),
+            _flowNode('1. Chart of Accounts\n(18 Account Types)' Icons.account_tree, const Color(0xFF17365D), () => _openScreen(const MaintainScreen(initialTabIndex: 0))),
             _flowArrow(),
             _flowNode('2. General & Adjusting\nJournal (5-Col)', Icons.edit_note, const Color(0xFF1E40AF), () => _openScreen(const AccountingTasksScreen(initialTabIndex: 0))),
             _flowArrow(),
@@ -1075,7 +1075,7 @@ class _PeachtreeMainWorkspaceState extends State<PeachtreeMainWorkspace> {
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
                     value: selectedRole,
-                    decoration: const InputDecoration(labelText: 'Peachtree Access Role', border: OutlineInputBorder()),
+                    decoration: const InputDecoration(labelText: 'User Access Role' border: OutlineInputBorder()),
                     items: roles.map((r) => DropdownMenuItem<String>(value: r, child: Text(r))).toList(),
                     onChanged: (v) {
                       if (v != null) setDialogState(() => selectedRole = v);
