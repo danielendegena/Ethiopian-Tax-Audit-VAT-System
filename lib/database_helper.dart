@@ -12,7 +12,7 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB('et_peachtree_mor_ifrs_v6.db');
+    _database = await _initDB('et_peachtree_mor_ifrs_v7.db');
     return _database!;
   }
 
@@ -25,7 +25,7 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -39,7 +39,7 @@ class DatabaseHelper {
         tin TEXT,
         vat_number TEXT,
         tax_category TEXT DEFAULT 'Category A',
-        entity_type TEXT DEFAULT 'PLC',
+        entity_type TEXT DEFAULT 'Private Limited Company (PLC)',
         business_type TEXT DEFAULT 'Merchandise',
         address TEXT,
         phone TEXT,
@@ -54,6 +54,16 @@ class DatabaseHelper {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         setting_key TEXT UNIQUE NOT NULL,
         setting_value TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE user_accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE NOT NULL,
+        password TEXT NOT NULL,
+        role TEXT NOT NULL,
+        full_name TEXT
       )
     ''');
 
@@ -109,7 +119,7 @@ class DatabaseHelper {
         qr_payload TEXT
       )
     ''');
-      await db.execute('''
+        await db.execute('''
       CREATE TABLE parties (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         company_id INTEGER DEFAULT 1,
@@ -202,6 +212,7 @@ class DatabaseHelper {
         depreciation_rate REAL DEFAULT 20.0,
         purchase_date TEXT,
         accumulated_depreciation REAL DEFAULT 0.0,
+        last_depreciated_month TEXT,
         asset_account TEXT,
         dep_expense_account TEXT,
         accum_dep_account TEXT
@@ -240,41 +251,50 @@ class DatabaseHelper {
       'setting_key': 'active_company_id',
       'setting_value': '1',
     });
+    await db.insert('user_accounts', {
+      'username': 'Admin',
+      'password': '1234',
+      'role': 'Admin',
+      'full_name': 'System Administrator',
+    });
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 3) {
-      for (final tbl in [
-        'chart_of_accounts',
-        'journal_entries',
-        'source_documents',
-        'parties',
-        'inventory',
-        'employees',
-        'payroll_runs',
-        'fixed_assets',
-        'bank_reconciliations',
-      ]) {
-        await _addColumnIfMissing(db, tbl, 'company_id', 'INTEGER DEFAULT 1');
-      }
-      await _addColumnIfMissing(db, 'parties', 'email', 'TEXT');
-      await _addColumnIfMissing(db, 'employees', 'hiring_date', 'TEXT');
-      await _addColumnIfMissing(db, 'employees', 'emergency_name', 'TEXT');
-      await _addColumnIfMissing(db, 'employees', 'emergency_phone', 'TEXT');
-      await _addColumnIfMissing(db, 'employees', 'taxable_allowance_type', "TEXT DEFAULT 'Position Allowance'");
-      await _addColumnIfMissing(db, 'employees', 'non_taxable_allowance_type', "TEXT DEFAULT 'Transportation Allowance'");
-      await _addColumnIfMissing(db, 'employees', 'other_non_taxable_type', "TEXT DEFAULT 'Medical Allowance'");
-      await _addColumnIfMissing(db, 'employees', 'other_non_taxable_allowance', 'REAL DEFAULT 0.0');
-      await _addColumnIfMissing(db, 'employees', 'other_amount', 'REAL DEFAULT 0.0');
-      await _addColumnIfMissing(db, 'payroll_runs', 'emp_code', 'TEXT');
-      await _addColumnIfMissing(db, 'payroll_runs', 'other_non_taxable_allowance', 'REAL DEFAULT 0.0');
-      await _addColumnIfMissing(db, 'payroll_runs', 'bonus', 'REAL DEFAULT 0.0');
-      await _addColumnIfMissing(db, 'bank_reconciliations', 'bank_error_add', 'REAL DEFAULT 0.0');
-      await _addColumnIfMissing(db, 'bank_reconciliations', 'bank_error_deduct', 'REAL DEFAULT 0.0');
-      await _addColumnIfMissing(db, 'bank_reconciliations', 'interest_earned', 'REAL DEFAULT 0.0');
-      await _addColumnIfMissing(db, 'bank_reconciliations', 'service_charge', 'REAL DEFAULT 0.0');
-      await _addColumnIfMissing(db, 'bank_reconciliations', 'company_error_adjust', 'REAL DEFAULT 0.0');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS user_accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE NOT NULL,
+        password TEXT NOT NULL,
+        role TEXT NOT NULL,
+        full_name TEXT
+      )
+    ''');
+    for (final tbl in [
+      'chart_of_accounts',
+      'journal_entries',
+      'source_documents',
+      'parties',
+      'inventory',
+      'employees',
+      'payroll_runs',
+      'fixed_assets',
+      'bank_reconciliations',
+    ]) {
+      await _addColumnIfMissing(db, tbl, 'company_id', 'INTEGER DEFAULT 1');
     }
+    await _addColumnIfMissing(db, 'parties', 'email', 'TEXT');
+    await _addColumnIfMissing(db, 'fixed_assets', 'last_depreciated_month', 'TEXT');
+    await _addColumnIfMissing(db, 'employees', 'hiring_date', 'TEXT');
+    await _addColumnIfMissing(db, 'employees', 'emergency_name', 'TEXT');
+    await _addColumnIfMissing(db, 'employees', 'emergency_phone', 'TEXT');
+    await _addColumnIfMissing(db, 'employees', 'taxable_allowance_type', "TEXT DEFAULT 'Position Allowance'");
+    await _addColumnIfMissing(db, 'employees', 'non_taxable_allowance_type', "TEXT DEFAULT 'Transportation Allowance'");
+    await _addColumnIfMissing(db, 'employees', 'other_non_taxable_type', "TEXT DEFAULT 'Medical Allowance'");
+    await _addColumnIfMissing(db, 'employees', 'other_non_taxable_allowance', 'REAL DEFAULT 0.0');
+    await _addColumnIfMissing(db, 'employees', 'other_amount', 'REAL DEFAULT 0.0');
+    await _addColumnIfMissing(db, 'payroll_runs', 'emp_code', 'TEXT');
+    await _addColumnIfMissing(db, 'payroll_runs', 'other_non_taxable_allowance', 'REAL DEFAULT 0.0');
+    await _addColumnIfMissing(db, 'payroll_runs', 'bonus', 'REAL DEFAULT 0.0');
   }
 
   Future<void> _addColumnIfMissing(Database db, String table, String column, String type) async {
@@ -294,18 +314,93 @@ class DatabaseHelper {
     await setAppSetting('active_company_id', companyId.toString());
   }
 
-    // ===========================================================================
-  // CHART OF ACCOUNTS (MULTI-COMPANY AWARE)
   // ===========================================================================
+  // USER SECURITY & ROLE-BASED PASSWORDS (PEACHTREE ROLES)
+  // ===========================================================================
+  Future<List<Map<String, dynamic>>> getAllUsers() async {
+    final db = await database;
+    return db.query('user_accounts', orderBy: 'id ASC');
+  }
+
+  Future<void> saveUserAccount({
+    required String username,
+    required String password,
+    required String role,
+    String fullName = '',
+  }) async {
+    final db = await database;
+    await db.insert(
+      'user_accounts',
+      {
+        'username': username.trim(),
+        'password': password.trim(),
+        'role': role,
+        'full_name': fullName.trim(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteUserAccount(int id) async {
+    final db = await database;
+    await db.delete('user_accounts', where: 'id = ?', whereArgs: [id]);
+  }
+    // ===========================================================================
+  // CHART OF ACCOUNTS (PEACHTREE ACCOUNT TYPES + LESS TO HIGHER LIQUIDITY)
+  // ===========================================================================
+  static int autoLiquidityForAccountType(String type) {
+    switch (type) {
+      case 'Fixed Assets':
+        return 10;
+      case 'Accumulated Depreciation':
+        return 11;
+      case 'Other Assets':
+        return 15;
+      case 'Other Current Assets':
+        return 20;
+      case 'Inventory':
+        return 25;
+      case 'Accounts Receivable':
+        return 30;
+      case 'Cash':
+        return 35;
+      case "Equity-doesn't close":
+        return 40;
+      case 'Equity-gets closed':
+        return 41;
+      case 'Equity-Retained Earnings':
+        return 42;
+      case 'Drawings':
+        return 43;
+      case 'Dividend':
+        return 44;
+      case 'Long Term Liabilities':
+        return 50;
+      case 'Accounts Payable':
+        return 55;
+      case 'Other Current Liabilities':
+        return 60;
+      case 'Income':
+        return 70;
+      case 'Cost of Sales':
+        return 80;
+      case 'Expenses':
+        return 90;
+      default:
+        return 50;
+    }
+  }
+
   Future<int> saveChartAccount({
     required String accountId,
     required String accountName,
     required String type,
-    int liquidityOrder = 50,
+    int? liquidityOrder,
     double openingBalance = 0.0,
   }) async {
     final db = await database;
     final compId = await getActiveCompanyId();
+    final liq = liquidityOrder ?? autoLiquidityForAccountType(type);
     final existing = await db.query(
       'chart_of_accounts',
       where: 'company_id = ? AND account_id = ?',
@@ -317,7 +412,7 @@ class DatabaseHelper {
         {
           'account_name': accountName.trim(),
           'type': type,
-          'liquidity_order': liquidityOrder,
+          'liquidity_order': liq,
           'balance': openingBalance,
         },
         where: 'id = ?',
@@ -329,7 +424,7 @@ class DatabaseHelper {
       'account_id': accountId.trim(),
       'account_name': accountName.trim(),
       'type': type,
-      'liquidity_order': liquidityOrder,
+      'liquidity_order': liq,
       'balance': openingBalance,
     });
   }
@@ -359,8 +454,246 @@ class DatabaseHelper {
   }
 
   // ===========================================================================
-  // INVENTORY & FIXED ASSETS SAFE SAVE HELPERS
+  // AUTO-GENERATE FULL ETHIOPIAN COA (+3 SPACING) FOR ALL 11 BUSINESS ENTITIES
   // ===========================================================================
+  Future<void> generateDefaultChartForEntity(String entityType, {bool overwrite = false}) async {
+    final existing = await getChartOfAccounts();
+    if (existing.isNotEmpty && !overwrite) return;
+
+    final List<Map<String, String>> baseAccounts = [
+      // Non-Current Assets (Less Liquid -> Higher Liquid, +3 spacing)
+      {'id': '1000', 'name': 'Land & Leasehold Rights', 'type': 'Fixed Assets'},
+      {'id': '1003', 'name': 'Buildings & Civil Constructions', 'type': 'Fixed Assets'},
+      {'id': '1006', 'name': 'Accumulated Depreciation - Buildings', 'type': 'Accumulated Depreciation'},
+      {'id': '1009', 'name': 'Plant & Heavy Machinery', 'type': 'Fixed Assets'},
+      {'id': '1012', 'name': 'Accumulated Depreciation - Machinery', 'type': 'Accumulated Depreciation'},
+      {'id': '1015', 'name': 'Motor Vehicles & Trucks', 'type': 'Fixed Assets'},
+      {'id': '1018', 'name': 'Accumulated Depreciation - Vehicles', 'type': 'Accumulated Depreciation'},
+      {'id': '1021', 'name': 'Office Furniture & Fixtures', 'type': 'Fixed Assets'},
+      {'id': '1024', 'name': 'Accumulated Depreciation - Furniture', 'type': 'Accumulated Depreciation'},
+      {'id': '1027', 'name': 'Computers, IT & Software', 'type': 'Fixed Assets'},
+      {'id': '1030', 'name': 'Accumulated Depreciation - IT & Software', 'type': 'Accumulated Depreciation'},
+      {'id': '1033', 'name': 'Long-Term Security Deposits', 'type': 'Other Assets'},
+      // Current Assets (Less Liquid -> Higher Liquid, +3 spacing)
+      {'id': '1100', 'name': 'Prepaid Rent & Insurance', 'type': 'Other Current Assets'},
+      {'id': '1103', 'name': 'Merchandise / General Inventory', 'type': 'Inventory'},
+      {'id': '1106', 'name': 'Withholding Tax (WHT) Receivable', 'type': 'Other Current Assets'},
+      {'id': '1109', 'name': 'Input VAT Receivable', 'type': 'Other Current Assets'},
+      {'id': '1112', 'name': 'Staff Advance & Sundry Receivables', 'type': 'Accounts Receivable'},
+      {'id': '1115', 'name': 'Accounts Receivable - Trade', 'type': 'Accounts Receivable'},
+      {'id': '1118', 'name': 'Allowance for Doubtful Accounts', 'type': 'Accounts Receivable'},
+      {'id': '1121', 'name': 'Cash at Bank - Commercial Bank of Ethiopia (CBE)', 'type': 'Cash'},
+      {'id': '1124', 'name': 'Cash at Bank - Private Banks', 'type': 'Cash'},
+      {'id': '1127', 'name': 'Petty Cash Fund', 'type': 'Cash'},
+      {'id': '1130', 'name': 'Cash on Hand', 'type': 'Cash'},
+      // Liabilities (+3 spacing)
+      {'id': '2000', 'name': 'Long-Term Bank Loans Payable', 'type': 'Long Term Liabilities'},
+      {'id': '2003', 'name': 'Lease Obligations - Non-Current', 'type': 'Long Term Liabilities'},
+      {'id': '2100', 'name': 'Accounts Payable - Trade', 'type': 'Accounts Payable'},
+      {'id': '2103', 'name': 'Output VAT Payable (15%)', 'type': 'Other Current Liabilities'},
+      {'id': '2106', 'name': 'Withholding Tax (WHT) Payable (3% / 30%)', 'type': 'Other Current Liabilities'},
+      {'id': '2109', 'name': 'Employment Income Tax (EIT) Payable', 'type': 'Other Current Liabilities'},
+      {'id': '2112', 'name': 'Employee Pension Payable (7%)', 'type': 'Other Current Liabilities'},
+      {'id': '2115', 'name': 'Employer Pension Payable (11%)', 'type': 'Other Current Liabilities'},
+      {'id': '2118', 'name': 'Business Income / Profit Tax Payable', 'type': 'Other Current Liabilities'},
+      {'id': '2121', 'name': 'Accrued Salaries & Utilities Payable', 'type': 'Other Current Liabilities'},
+      // COGS & Contra-Purchases (+3 spacing)
+      {'id': '5000', 'name': 'Cost of Goods Sold (COGS)', 'type': 'Cost of Sales'},
+      {'id': '5003', 'name': 'Purchases - Merchandise', 'type': 'Cost of Sales'},
+      {'id': '5006', 'name': 'Purchase Discounts & Returns (Contra)', 'type': 'Cost of Sales'},
+      {'id': '5009', 'name': 'Freight-In & Customs Duty Cost', 'type': 'Cost of Sales'},
+      // Operating Expenses (+3 spacing)
+      {'id': '6000', 'name': 'Salaries, OTE & Allowances Expense', 'type': 'Expenses'},
+      {'id': '6003', 'name': 'Employer Pension Contribution Expense (11%)', 'type': 'Expenses'},
+      {'id': '6006', 'name': 'Office & Warehouse Rent Expense', 'type': 'Expenses'},
+      {'id': '6009', 'name': 'Depreciation Expense', 'type': 'Expenses'},
+      {'id': '6012', 'name': 'Utilities (Electricity, Water & Telecom)', 'type': 'Expenses'},
+      {'id': '6015', 'name': 'Fuel, Repair & Maintenance Expense', 'type': 'Expenses'},
+      {'id': '6018', 'name': 'Office Supplies & Printing Expense', 'type': 'Expenses'},
+      {'id': '6021', 'name': 'Audit, Legal & Professional Fees', 'type': 'Expenses'},
+      {'id': '6024', 'name': 'Bank Service Charges & Interest Expense', 'type': 'Expenses'},
+    ];
+
+    final List<Map<String, String>> entityAccounts = [];
+    if (entityType.contains('Sole Proprietorship')) {
+      entityAccounts.addAll([
+        {'id': '3000', 'name': "Owner's Capital", 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': "Owner's Drawings", 'type': 'Drawings'},
+        {'id': '3006', 'name': 'Retained Earnings', 'type': 'Equity-Retained Earnings'},
+        {'id': '4000', 'name': 'Sales Revenue', 'type': 'Income'},
+        {'id': '4003', 'name': 'Sales Discounts & Returns (Contra)', 'type': 'Income'},
+      ]);
+    } else if (entityType.contains('Partnership')) {
+      entityAccounts.addAll([
+        {'id': '3000', 'name': 'Partner A Capital Account', 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': 'Partner B Capital Account', 'type': "Equity-doesn't close"},
+        {'id': '3006', 'name': 'Partner A Drawings', 'type': 'Drawings'},
+        {'id': '3009', 'name': 'Partner B Drawings', 'type': 'Drawings'},
+        {'id': '3012', 'name': 'Income Summary (Closed Yearly)', 'type': 'Equity-gets closed'},
+        {'id': '3015', 'name': 'Retained Earnings', 'type': 'Equity-Retained Earnings'},
+        {'id': '4000', 'name': 'Partnership Operating Revenue', 'type': 'Income'},
+        {'id': '4003', 'name': 'Sales Discounts & Returns (Contra)', 'type': 'Income'},
+      ]);
+    } else if (entityType.contains('Share Company')) {
+      entityAccounts.addAll([
+        {'id': '3000', 'name': 'Paid-Up Share Capital', 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': 'Share Premium', 'type': "Equity-doesn't close"},
+        {'id': '3006', 'name': 'Statutory Legal Reserve (5%)', 'type': "Equity-doesn't close"},
+        {'id': '3009', 'name': 'Retained Earnings', 'type': 'Equity-Retained Earnings'},
+        {'id': '3012', 'name': 'Dividend Declared / Distributed', 'type': 'Dividend'},
+        {'id': '4000', 'name': 'Operating Sales Revenue', 'type': 'Income'},
+                {'id': '4003', 'name': 'Sales Discounts & Returns (Contra)', 'type': 'Income'},
+      ]);
+    } else if (entityType.contains('Construction')) {
+      entityAccounts.addAll([
+        {'id': '1133', 'name': 'Construction Work-in-Progress (WIP)', 'type': 'Inventory'},
+        {'id': '1136', 'name': 'Retention Receivable from Clients', 'type': 'Accounts Receivable'},
+        {'id': '2124', 'name': 'Client Advance Payment Liability', 'type': 'Other Current Liabilities'},
+        {'id': '3000', 'name': 'Construction Paid-Up Capital', 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': 'Legal Reserve', 'type': "Equity-doesn't close"},
+        {'id': '3006', 'name': 'Retained Earnings', 'type': 'Equity-Retained Earnings'},
+        {'id': '3009', 'name': 'Dividend Paid', 'type': 'Dividend'},
+        {'id': '4000', 'name': 'Contract Certificate Revenue', 'type': 'Income'},
+        {'id': '4003', 'name': 'Contract Deductions / Discounts (Contra)', 'type': 'Income'},
+        {'id': '5012', 'name': 'Direct Construction Materials & Subcontract', 'type': 'Cost of Sales'},
+        {'id': '5015', 'name': 'Direct Site Labor & Equipment Cost', 'type': 'Cost of Sales'},
+      ]);
+    } else if (entityType.contains('Manufacturing')) {
+      entityAccounts.addAll([
+        {'id': '1133', 'name': 'Raw Materials Inventory', 'type': 'Inventory'},
+        {'id': '1136', 'name': 'Work-in-Process (WIP) Inventory', 'type': 'Inventory'},
+        {'id': '1139', 'name': 'Finished Goods Inventory', 'type': 'Inventory'},
+        {'id': '3000', 'name': 'Manufacturing Share Capital', 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': 'Legal Reserve', 'type': "Equity-doesn't close"},
+        {'id': '3006', 'name': 'Retained Earnings', 'type': 'Equity-Retained Earnings'},
+        {'id': '3009', 'name': 'Dividend Paid', 'type': 'Dividend'},
+        {'id': '4000', 'name': 'Manufactured Goods Sales Revenue', 'type': 'Income'},
+        {'id': '4003', 'name': 'Sales Discounts & Returns (Contra)', 'type': 'Income'},
+        {'id': '5012', 'name': 'Direct Raw Materials Consumed', 'type': 'Cost of Sales'},
+        {'id': '5015', 'name': 'Direct Factory Labor & Overhead', 'type': 'Cost of Sales'},
+      ]);
+    } else if (entityType.contains('Import')) {
+      entityAccounts.addAll([
+        {'id': '1133', 'name': 'Goods in Transit / LC Margin Deposit', 'type': 'Inventory'},
+        {'id': '3000', 'name': 'Paid-Up Capital', 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': 'Retained Earnings', 'type': 'Equity-Retained Earnings'},
+        {'id': '3006', 'name': 'Dividend Paid', 'type': 'Dividend'},
+        {'id': '4000', 'name': 'Export Sales Revenue (0% VAT)', 'type': 'Income'},
+        {'id': '4003', 'name': 'Local Import Sales Revenue (15% VAT)', 'type': 'Income'},
+        {'id': '4006', 'name': 'Sales Discounts & Returns (Contra)', 'type': 'Income'},
+        {'id': '5012', 'name': 'CIF Cost, Customs Duty, Surtax & Excise', 'type': 'Cost of Sales'},
+      ]);
+    } else if (entityType.contains('NGO')) {
+      entityAccounts.addAll([
+        {'id': '2124', 'name': 'Deferred Grant Liability (Unspent Donor Funds)', 'type': 'Other Current Liabilities'},
+        {'id': '3000', 'name': 'Unrestricted Net Assets / Fund Balance', 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': 'Temporarily Restricted Fund Balance', 'type': 'Equity-gets closed'},
+        {'id': '3006', 'name': 'Accumulated Fund Surplus', 'type': 'Equity-Retained Earnings'},
+        {'id': '4000', 'name': 'Donor Grant Income Recognized', 'type': 'Income'},
+        {'id': '6027', 'name': 'Direct Program & Beneficiary Activity Expense', 'type': 'Expenses'},
+      ]);
+    } else if (entityType.contains('Public Sector')) {
+      entityAccounts.addAll([
+        {'id': '3000', 'name': 'Government Paid-Up Capital', 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': 'Accumulated Surplus / (Deficit)', 'type': 'Equity-Retained Earnings'},
+        {'id': '3006', 'name': 'State Dividend Transfer', 'type': 'Dividend'},
+        {'id': '4000', 'name': 'Public Enterprise Revenue', 'type': 'Income'},
+      ]);
+    } else if (entityType.contains('Cooperative')) {
+      entityAccounts.addAll([
+        {'id': '3000', 'name': "Members' Share Capital", 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': 'Statutory Reserve Fund (30%)', 'type': "Equity-doesn't close"},
+        {'id': '3006', 'name': 'Retained Cooperative Surplus', 'type': 'Equity-Retained Earnings'},
+        {'id': '3009', 'name': 'Patronage Dividend to Members', 'type': 'Dividend'},
+        {'id': '4000', 'name': 'Members Produce & Supply Revenue', 'type': 'Income'},
+      ]);
+    } else {
+      entityAccounts.addAll([
+        {'id': '3000', 'name': 'Paid-Up Share Capital', 'type': "Equity-doesn't close"},
+        {'id': '3003', 'name': 'Legal Reserve (5%)', 'type': "Equity-doesn't close"},
+        {'id': '3006', 'name': 'Retained Earnings', 'type': 'Equity-Retained Earnings'},
+        {'id': '3009', 'name': 'Dividend Paid', 'type': 'Dividend'},
+        {'id': '4000', 'name': 'Sales / Service Revenue', 'type': 'Income'},
+        {'id': '4003', 'name': 'Sales Discounts & Returns (Contra)', 'type': 'Income'},
+      ]);
+    }
+
+    for (final acc in [...baseAccounts, ...entityAccounts]) {
+      await saveChartAccount(
+        accountId: acc['id']!,
+        accountName: acc['name']!,
+        type: acc['type']!,
+      );
+    }
+  }
+
+  // ===========================================================================
+  // AUTO MONTH-END FIXED ASSET DEPRECIATION ADJUSTING ENTRY
+  // ===========================================================================
+  Future<int> runAutoMonthEndDepreciation() async {
+    final db = await database;
+    final compId = await getActiveCompanyId();
+    final now = DateTime.now();
+    final currentMonth = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    final todayStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+    final assets = await db.query('fixed_assets', where: 'company_id = ?', whereArgs: [compId]);
+    int postedCount = 0;
+
+    for (final a in assets) {
+      final lastMonth = a['last_depreciated_month']?.toString() ?? '';
+      if (lastMonth == currentMonth) continue;
+
+      final cost = (a['cost'] as num?)?.toDouble() ?? 0.0;
+      final annualRate = (a['depreciation_rate'] as num?)?.toDouble() ?? 0.0;
+      final accum = (a['accumulated_depreciation'] as num?)?.toDouble() ?? 0.0;
+      final remaining = (cost - accum).clamp(0.0, double.infinity);
+
+      if (annualRate <= 0 || remaining <= 0) continue;
+
+      final monthlyDep = ((cost * (annualRate / 100.0)) / 12.0).clamp(0.0, remaining);
+      if (monthlyDep <= 0) continue;
+
+      final expAcc = (a['dep_expense_account']?.toString().trim() ?? '').isNotEmpty
+          ? a['dep_expense_account'].toString()
+          : '6009';
+      final accumAcc = (a['accum_dep_account']?.toString().trim() ?? '').isNotEmpty
+          ? a['accum_dep_account'].toString()
+          : '1006';
+
+      await db.update(
+        'fixed_assets',
+        {
+          'accumulated_depreciation': accum + monthlyDep,
+          'last_depreciated_month': currentMonth,
+        },
+        where: 'id = ?',
+        whereArgs: [a['id']],
+      );
+
+      await postJournalLine(
+        date: todayStr,
+        referenceNo: 'ADJ-DEP-$currentMonth',
+        accountId: expAcc,
+        accountName: 'Depreciation Expense',
+        description: 'Auto Month-End Depreciation ($currentMonth) - ${a['asset_name']}',
+        debit: monthlyDep,
+        sourceType: 'AdjustingEntry',
+      );
+      await postJournalLine(
+        date: todayStr,
+        referenceNo: 'ADJ-DEP-$currentMonth',
+        accountId: accumAcc,
+        accountName: 'Accumulated Depreciation',
+        description: 'Auto Month-End Accum. Depreciation ($currentMonth) - ${a['asset_name']}',
+        credit: monthlyDep,
+        sourceType: 'AdjustingEntry',
+      );
+      postedCount++;
+    }
+    return postedCount;
+  }
+
   Future<int> saveInventoryItem(Map<String, dynamic> data) async {
     final db = await database;
     final compId = await getActiveCompanyId();
@@ -374,8 +707,7 @@ class DatabaseHelper {
     final payload = Map<String, dynamic>.from(data)..['company_id'] = compId;
     return db.insert('fixed_assets', payload);
   }
-
-  // ===========================================================================
+    // ===========================================================================
   // JOURNAL & SOURCE DOCUMENTS (MULTI-COMPANY AWARE)
   // ===========================================================================
   Future<void> postJournalLine({
@@ -391,13 +723,25 @@ class DatabaseHelper {
   }) async {
     final db = await database;
     final compId = await getActiveCompanyId();
+    String resolvedName = accountName.trim();
+    if (resolvedName.isEmpty) {
+      final accs = await db.query(
+        'chart_of_accounts',
+        where: 'company_id = ? AND account_id = ?',
+        whereArgs: [compId, accountId.trim()],
+        limit: 1,
+      );
+      if (accs.isNotEmpty) {
+        resolvedName = accs.first['account_name']?.toString() ?? '';
+      }
+    }
     await db.insert('journal_entries', {
       'company_id': compId,
       'date': date,
       'reference_no': referenceNo,
       'fs_no': fsNo,
-      'account_id': accountId,
-      'account_name': accountName,
+      'account_id': accountId.trim(),
+      'account_name': resolvedName,
       'description': description,
       'debit': debit,
       'credit': credit,
@@ -478,7 +822,8 @@ class DatabaseHelper {
       orderBy: 'doc_date DESC, id DESC',
     );
   }
-   // ===========================================================================
+
+  // ===========================================================================
   // RECEIVE MONEY & PAY BILLS
   // ===========================================================================
   Future<void> recordCustomerReceipt({
@@ -502,7 +847,7 @@ class DatabaseHelper {
     await db.update('source_documents', {'paid_amount': newPaid, 'balance_due': newDue}, where: 'id = ?', whereArgs: [docId]);
     await saveSourceDocument(
       docDate: receiptDate,
-      docType: 'Cash Receipt',
+      docType: 'Cash Receipt Voucher',
       referenceNo: receiptNo,
       fsNo: doc['fs_no']?.toString() ?? '',
       partyName: customerName,
@@ -517,7 +862,6 @@ class DatabaseHelper {
       date: receiptDate,
       referenceNo: receiptNo,
       accountId: cashAccountId,
-      accountName: 'Cash / Bank',
       description: 'Receive Money from $customerName ($receiptNo)',
       debit: amount,
       sourceType: 'Receipt',
@@ -526,7 +870,6 @@ class DatabaseHelper {
       date: receiptDate,
       referenceNo: receiptNo,
       accountId: arAccountId,
-      accountName: 'Accounts Receivable',
       description: 'AR Settlement ($customerName)',
       credit: amount,
       sourceType: 'Receipt',
@@ -554,7 +897,7 @@ class DatabaseHelper {
     await db.update('source_documents', {'paid_amount': newPaid, 'balance_due': newDue}, where: 'id = ?', whereArgs: [docId]);
     await saveSourceDocument(
       docDate: paymentDate,
-      docType: 'Payment Voucher',
+      docType: 'Cash Payment Voucher',
       referenceNo: voucherNo,
       fsNo: doc['fs_no']?.toString() ?? '',
       partyName: vendorName,
@@ -569,7 +912,6 @@ class DatabaseHelper {
       date: paymentDate,
       referenceNo: voucherNo,
       accountId: apAccountId,
-      accountName: 'Accounts Payable',
       description: 'Pay Vendor Bill - $vendorName ($voucherNo)',
       debit: amount,
       sourceType: 'Payment',
@@ -578,7 +920,6 @@ class DatabaseHelper {
       date: paymentDate,
       referenceNo: voucherNo,
       accountId: cashAccountId,
-      accountName: 'Cash / Bank',
       description: 'Disbursement ($vendorName)',
       credit: amount,
       sourceType: 'Payment',
@@ -586,7 +927,7 @@ class DatabaseHelper {
   }
 
   // ===========================================================================
-  // VAT & WHT DECLARATION QUERIES (MULTI-COMPANY AWARE)
+  // VAT & WHT DECLARATION QUERIES
   // ===========================================================================
   Future<Map<String, dynamic>> getMorVatDeclarationData(String startDate, String endDate) async {
     final db = await database;
@@ -638,7 +979,7 @@ class DatabaseHelper {
         COALESCE(SUM(CASE WHEN wht_rate = 3.0 THEN wht_amount ELSE 0 END), 0) AS wht_3_pct,
         COALESCE(SUM(CASE WHEN wht_rate = 30.0 THEN base_amount ELSE 0 END), 0) AS base_30_pct,
         COALESCE(SUM(CASE WHEN wht_rate = 30.0 THEN wht_amount ELSE 0 END), 0) AS wht_30_pct,
-        COALESCE(SUM(CASE WHEN wht_rate NOT IN (3.0, 30.0) AND wht_rate > 0 THEN base_amount ELSE 0 END), 0) AS base_other_pct,
+                COALESCE(SUM(CASE WHEN wht_rate NOT IN (3.0, 30.0) AND wht_rate > 0 THEN base_amount ELSE 0 END), 0) AS base_other_pct,
         COALESCE(SUM(CASE WHEN wht_rate NOT IN (3.0, 30.0) AND wht_rate > 0 THEN wht_amount ELSE 0 END), 0) AS wht_other_pct,
         COALESCE(SUM(wht_amount), 0) AS total_wht_payable
       FROM source_documents
@@ -706,14 +1047,14 @@ class DatabaseHelper {
   }
 
   // ===========================================================================
-  // MULTI-COMPANY PROFILE MANAGEMENT (ADD NEW & OPEN EXISTING)
+  // MULTI-COMPANY PROFILE MANAGEMENT + AUTO COA GENERATION
   // ===========================================================================
   Future<List<Map<String, dynamic>>> getAllCompanies() async {
     final db = await database;
     return db.query('company', orderBy: 'id ASC');
   }
 
-    Future<Map<String, dynamic>?> getCompanyProfile() async {
+  Future<Map<String, dynamic>?> getCompanyProfile() async {
     final db = await database;
     final compId = await getActiveCompanyId();
     final res = await db.query('company', where: 'id = ?', whereArgs: [compId], limit: 1);
@@ -730,18 +1071,22 @@ class DatabaseHelper {
     final db = await database;
     final newId = await db.insert('company', data);
     await setActiveCompanyId(newId);
+    final entityType = data['entity_type']?.toString() ?? 'Private Limited Company (PLC)';
+    await generateDefaultChartForEntity(entityType, overwrite: false);
     return newId;
   }
 
   Future<void> saveCompanyProfile(Map<String, dynamic> data) async {
     final db = await database;
     final existing = await getCompanyProfile();
+    final entityType = data['entity_type']?.toString() ?? 'Private Limited Company (PLC)';
     if (existing == null) {
       final newId = await db.insert('company', data);
       await setActiveCompanyId(newId);
     } else {
       await db.update('company', data, where: 'id = ?', whereArgs: [existing['id']]);
     }
+    await generateDefaultChartForEntity(entityType, overwrite: false);
   }
 
   Future<void> setAppSetting(String key, String value) async {
@@ -776,3 +1121,4 @@ class DatabaseHelper {
     await setAppSetting('activation_status', 'active');
   }
 }
+
