@@ -1049,12 +1049,47 @@ class DatabaseHelper {
   // ===========================================================================
   // MULTI-COMPANY PROFILE MANAGEMENT + AUTO COA GENERATION
   // ===========================================================================
+  Future<void> _ensureCompanySchema() async {
+    final db = await database;
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS company (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        tin TEXT,
+        vat_number TEXT,
+        entity_type TEXT DEFAULT 'Private Limited Company (PLC)',
+        tax_category TEXT DEFAULT 'Category A',
+        address TEXT,
+        phone TEXT,
+        fiscal_year TEXT DEFAULT 'Hamle 1 - Sene 30'
+      )
+    ''');
+    final cols = await db.rawQuery('PRAGMA table_info(company)');
+    final existingCols = cols.map((c) => c['name'].toString()).toSet();
+    final requiredCols = <String, String>{
+      'tin': 'TEXT',
+      'vat_number': 'TEXT',
+      'entity_type': "TEXT DEFAULT 'Private Limited Company (PLC)'",
+      'tax_category': "TEXT DEFAULT 'Category A'",
+      'address': 'TEXT',
+      'phone': 'TEXT',
+      'fiscal_year': "TEXT DEFAULT 'Hamle 1 - Sene 30'",
+    };
+    for (final entry in requiredCols.entries) {
+      if (!existingCols.contains(entry.key)) {
+        await db.execute('ALTER TABLE company ADD COLUMN ${entry.key} ${entry.value}');
+      }
+    }
+  }
+
   Future<List<Map<String, dynamic>>> getAllCompanies() async {
+    await _ensureCompanySchema();
     final db = await database;
     return db.query('company', orderBy: 'id ASC');
   }
 
   Future<Map<String, dynamic>?> getCompanyProfile() async {
+    await _ensureCompanySchema();
     final db = await database;
     final compId = await getActiveCompanyId();
     final res = await db.query('company', where: 'id = ?', whereArgs: [compId], limit: 1);
@@ -1068,6 +1103,7 @@ class DatabaseHelper {
   }
 
   Future<int> addNewCompanyProfile(Map<String, dynamic> data) async {
+    await _ensureCompanySchema();
     final db = await database;
     final newId = await db.insert('company', data);
     await setActiveCompanyId(newId);
@@ -1077,6 +1113,7 @@ class DatabaseHelper {
   }
 
   Future<void> saveCompanyProfile(Map<String, dynamic> data) async {
+    await _ensureCompanySchema();
     final db = await database;
     final existing = await getCompanyProfile();
     final entityType = data['entity_type']?.toString() ?? 'Private Limited Company (PLC)';
