@@ -10,6 +10,30 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'database_helper.dart';
 
+class _ReportAdjJournalRow {
+  TextEditingController dateCtrl;
+  String? accountId;
+  String accountName;
+  TextEditingController drCtrl;
+  TextEditingController crCtrl;
+
+  _ReportAdjJournalRow({
+    required String defaultDate,
+    this.accountId,
+    this.accountName = '',
+    double dr = 0.0,
+    double cr = 0.0,
+  })  : dateCtrl = TextEditingController(text: defaultDate),
+        drCtrl = TextEditingController(text: dr > 0 ? dr.toStringAsFixed(2) : ''),
+        crCtrl = TextEditingController(text: cr > 0 ? cr.toStringAsFixed(2) : '');
+
+  void dispose() {
+    dateCtrl.dispose();
+    drCtrl.dispose();
+    crCtrl.dispose();
+  }
+}
+
 class ReportsScreen extends StatefulWidget {
   final String? initialReport;
   const ReportsScreen({super.key, this.initialReport});
@@ -30,12 +54,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
   late TextEditingController startDateCtrl;
   late TextEditingController endDateCtrl;
 
-  // Adjusting Journal controllers inside Bank Reconciliation Report
-  final adjDateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
-  String? adjDebitAccId;
-  String? adjCreditAccId;
-  final adjDescCtrl = TextEditingController(text: 'Bank Reconciliation Adjusting Entry');
-  final adjAmountCtrl = TextEditingController(text: '0');
+  // Audit Narrative / Opinion Controller
+  final auditNarrativeCtrl = TextEditingController(
+    text: 'Based on our audit examination of the accounting records, source documents, and tax declarations for the stated period, the financial records fairly present the financial position and tax compliance of the enterprise.',
+  );
+
+  // 5-Column Adjusting Journal Grid
+  final List<_ReportAdjJournalRow> adjJournalGrid = [];
 
   Map<String, dynamic>? companyProfile;
   Map<String, dynamic> vatData = {};
@@ -55,12 +80,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
     'WHT Declaration Report',
     'WHT Report',
     'Income Tax & Pension Declaration Report',
-    'VAT & WHT Audit Report',
+    'VAT Audit Report',
+    'WHT Audit Report',
     'General Audit Report',
     'Payroll Registration Sheet',
     'General Ledger Report',
     'Trial Balance',
     'Comprehensive Income Statement',
+    'Retained Earnings Statement',
     'Statement of Financial Position',
     'Statement of Cash Flows',
     'Bank Reconciliation Report',
@@ -80,6 +107,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
     endDateCtrl = TextEditingController(
       text: DateFormat('yyyy-MM-dd').format(DateTime(now.year, now.month + 1, 0)),
     );
+    final today = DateFormat('yyyy-MM-dd').format(now);
+    adjJournalGrid.add(_ReportAdjJournalRow(defaultDate: today));
+    adjJournalGrid.add(_ReportAdjJournalRow(defaultDate: today));
     _loadAllReportData();
   }
 
@@ -87,13 +117,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void dispose() {
     startDateCtrl.dispose();
     endDateCtrl.dispose();
-    adjDateCtrl.dispose();
-    adjDescCtrl.dispose();
-    adjAmountCtrl.dispose();
+    auditNarrativeCtrl.dispose();
+    for (final r in adjJournalGrid) {
+      r.dispose();
+    }
     super.dispose();
   }
 
-  Future<void> _pickCalendarDate(TextEditingController controller) async {
+  Future<void> _pickCalendarDate(TextEditingController controller, {bool reloadAfter = true}) async {
     final initial = DateTime.tryParse(controller.text) ?? DateTime.now();
     final picked = await showDatePicker(
       context: context,
@@ -103,7 +134,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
     if (picked != null) {
       setState(() => controller.text = DateFormat('yyyy-MM-dd').format(picked));
-      _loadAllReportData();
+      if (reloadAfter) _loadAllReportData();
     }
   }
 
@@ -118,7 +149,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
         startDateCtrl.text = '${now.year}-01-01';
         endDateCtrl.text = '${now.year}-12-31';
       } else {
-        // Multi-Year: 16+ years back for multi-year audit history
         startDateCtrl.text = '${now.year - 16}-01-01';
         endDateCtrl.text = '${now.year}-12-31';
       }
@@ -128,6 +158,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Future<void> _loadAllReportData() async {
     setState(() => isLoading = true);
+    await dbHelper.runAutoMonthEndDepreciation();
+
     final start = startDateCtrl.text.trim();
     final end = endDateCtrl.text.trim();
 
@@ -183,28 +215,53 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   String get _periodDisplayText => '${startDateCtrl.text} to ${endDateCtrl.text}';
-   @override
+
+  bool _isContraAccount(Map<String, dynamic> r) {
+    final type = r['type']?.toString() ?? '';
+    final name = (r['account_name']?.toString() ?? '').toLowerCase();
+    return type == 'Accumulated Depreciation' ||
+        type == 'Drawings' ||
+        type == 'Dividend' ||
+        name.contains('accumulated depreciation') ||
+        name.contains('allowance for doubtful') ||
+        name.contains('discount') ||
+        name.contains('return') ||
+        name.contains('contra');
+  }
+
+  bool _isDebitNormalAccount(Map<String, dynamic> r) {
+    final type = r['type']?.toString() ?? '';
+    final isContra = _isContraAccount(r);
+    final baseDebit = type == 'Fixed Assets' ||
+        type == 'Other Assets' ||
+        type == 'Other Current Assets' ||
+        type == 'Inventory' ||
+        type == 'Accounts Receivable' ||
+        type == 'Cash' ||
+        type == 'Cost of Sales' ||
+        type == 'Expenses';
+    if (type == 'Accumulated Depreciation' || type == 'Drawings' || type == 'Dividend') {
+      return type == 'Drawings' || type == 'Dividend';
+    }
+    return isContra ? !baseDebit : baseDebit;
+  }
+    @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Financial, Tax & Audit Reports'),
         actions: [
-          IconButton(
-            tooltip: 'Refresh Data',
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadAllReportData,
-          ),
           TextButton.icon(
             style: TextButton.styleFrom(foregroundColor: Colors.white),
             onPressed: isLoading ? null : () => _printOrExportCurrentReportPdf(isExport: false),
             icon: const Icon(Icons.print, size: 18),
-            label: const Text('Print / PDF', style: TextStyle(fontWeight: FontWeight.bold)),
+            label: const Text('Print / PDF'),
           ),
           TextButton.icon(
             style: TextButton.styleFrom(foregroundColor: Colors.amber),
             onPressed: isLoading ? null : () => _printOrExportCurrentReportPdf(isExport: true),
             icon: const Icon(Icons.ios_share, size: 18),
-            label: const Text('Export', style: TextStyle(fontWeight: FontWeight.bold)),
+            label: const Text('Export'),
           ),
         ],
       ),
@@ -219,59 +276,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     child: Card(
                       elevation: 2,
                       color: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       child: Padding(
                         padding: const EdgeInsets.all(20),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _buildClean3LineHeader(),
-                            const Divider(height: 28, thickness: 1.5),
+                            _buildCenteredReportHeader(),
+                            const Divider(height: 24, thickness: 1.5),
                             _buildSelectedReportBody(),
-                            const SizedBox(height: 28),
-                            const Divider(thickness: 1.2),
+                            const SizedBox(height: 24),
                             _buildDualSignOffFooter(),
                           ],
                         ),
                       ),
                     ),
                   ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDualSignOffFooter() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                Text('Prepared By: __________________________', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                SizedBox(height: 8),
-                Text('Signature: ____________________________', style: TextStyle(fontSize: 12)),
-                SizedBox(height: 8),
-                Text('Date: _________________________________', style: TextStyle(fontSize: 12)),
-              ],
-            ),
-          ),
-          const SizedBox(width: 24),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                Text('Authorized By: ________________________', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                SizedBox(height: 8),
-                Text('Signature: ____________________________', style: TextStyle(fontSize: 12)),
-                SizedBox(height: 8),
-                Text('Date: _________________________________', style: TextStyle(fontSize: 12)),
-              ],
-            ),
           ),
         ],
       ),
@@ -292,125 +311,116 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   value: selectedReport,
                   isExpanded: true,
                   decoration: const InputDecoration(
-                    labelText: 'Select Report',
-                    filled: true,
-                    fillColor: Colors.white,
+                    labelText: 'Select Report (16 Reports)',
                     border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    fillColor: Colors.white,
+                    filled: true,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   ),
                   items: allReports
                       .map((r) => DropdownMenuItem<String>(value: r, child: Text(r, overflow: TextOverflow.ellipsis)))
                       .toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => selectedReport = val);
+                  onChanged: (v) {
+                    if (v != null) setState(() => selectedReport = v);
                   },
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 flex: 2,
                 child: DropdownButtonFormField<String>(
-                  value: taxCategory,
+                  value: selectedPeriodMode,
+                  isExpanded: true,
                   decoration: const InputDecoration(
-                    labelText: 'Taxpayer Category',
-                    filled: true,
-                    fillColor: Colors.white,
+                    labelText: 'Period Mode',
                     border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    fillColor: Colors.white,
+                    filled: true,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   ),
                   items: const [
-                    DropdownMenuItem<String>(value: 'Category A', child: Text('Category A (30%)')),
-                    DropdownMenuItem<String>(value: 'Category B', child: Text('Category B (2%-9%)')),
+                    DropdownMenuItem<String>(value: 'Monthly', child: Text('Monthly')),
+                    DropdownMenuItem<String>(value: 'Annually', child: Text('Annually')),
+                    DropdownMenuItem<String>(value: 'Multi-Year', child: Text('Multi-Year')),
                   ],
-                  onChanged: (val) {
-                    if (val != null) setState(() => taxCategory = val);
+                  onChanged: (v) {
+                    if (v != null) _applyPeriodPreset(v);
                   },
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
-                child: TextFormField(
+                child: TextField(
                   controller: startDateCtrl,
                   readOnly: true,
                   onTap: () => _pickCalendarDate(startDateCtrl),
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     labelText: 'From Date',
-                    filled: true,
+                    border: OutlineInputBorder(),
                     fillColor: Colors.white,
-                    border: const OutlineInputBorder(),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.calendar_month, size: 20),
-                      onPressed: () => _pickCalendarDate(startDateCtrl),
-                    ),
+                    filled: true,
+                    suffixIcon: Icon(Icons.calendar_month, size: 18),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: TextFormField(
+                child: TextField(
                   controller: endDateCtrl,
                   readOnly: true,
                   onTap: () => _pickCalendarDate(endDateCtrl),
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     labelText: 'To Date',
-                    filled: true,
+                    border: OutlineInputBorder(),
                     fillColor: Colors.white,
-                    border: const OutlineInputBorder(),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.calendar_month, size: 20),
-                      onPressed: () => _pickCalendarDate(endDateCtrl),
-                    ),
+                    filled: true,
+                    suffixIcon: Icon(Icons.calendar_month, size: 18),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'Monthly', label: Text('Monthly', style: TextStyle(fontSize: 12))),
-                  ButtonSegment(value: 'Annually', label: Text('Annually', style: TextStyle(fontSize: 12))),
-                  ButtonSegment(value: 'Multi-Year', label: Text('Multi-Year (15+ Yrs)', style: TextStyle(fontSize: 11))),
-                ],
-                selected: {selectedPeriodMode},
-                onSelectionChanged: (set) => _applyPeriodPreset(set.first),
-              ),
+              if (selectedReport == 'General Ledger Report') ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: selectedLedgerAccountId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Filter Account',
+                      border: OutlineInputBorder(),
+                      fillColor: Colors.white,
+                      filled: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    ),
+                    items: [
+                      const DropdownMenuItem<String>(value: 'ALL', child: Text('All Accounts')),
+                      ...chartAccounts.map((a) {
+                        final id = a['account_id'].toString();
+                        return DropdownMenuItem<String>(
+                          value: id,
+                          child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis),
+                        );
+                      }),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => selectedLedgerAccountId = v);
+                    },
+                  ),
+                ),
+              ],
             ],
           ),
-          if (selectedReport == 'General Ledger Report') ...[
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              value: selectedLedgerAccountId,
-              decoration: const InputDecoration(
-                labelText: 'Filter by Account ID No.',
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              ),
-              items: [
-                const DropdownMenuItem<String>(value: 'ALL', child: Text('All Accounts')),
-                ...chartAccounts.map((acc) {
-                  final id = acc['account_id'].toString();
-                  final name = acc['account_name'].toString();
-                  return DropdownMenuItem<String>(value: id, child: Text('$id - $name'));
-                }),
-              ],
-              onChanged: (val) {
-                if (val != null) setState(() => selectedLedgerAccountId = val);
-              },
-            ),
-          ],
         ],
       ),
     );
   }
 
-  Widget _buildClean3LineHeader() {
+  Widget _buildCenteredReportHeader() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -423,19 +433,54 @@ class _ReportsScreenState extends State<ReportsScreen> {
         Text(
           selectedReport,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.black87),
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.black87),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         Text(
           _periodDisplayText,
           textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 13, color: Colors.black54, fontWeight: FontWeight.w500),
+          style: const TextStyle(fontSize: 13, color: Colors.black54, fontWeight: FontWeight.w500),
         ),
       ],
     );
   }
 
-  Widget _buildSummaryRow(String label, double amount, {bool bold = false, Color? color}) {
+  Widget _buildDualSignOffFooter() {
+    return Column(
+      children: [
+        const Divider(),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const [
+                Text('Prepared By: ______________________', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                SizedBox(height: 6),
+                Text('Signature: ________________________', style: TextStyle(fontSize: 12)),
+                SizedBox(height: 6),
+                Text('Date: ____________________________', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const [
+                Text('Authorized By: ____________________', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                SizedBox(height: 6),
+                Text('Signature: ________________________', style: TextStyle(fontSize: 12)),
+                SizedBox(height: 6),
+                Text('Date: ____________________________', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSummaryRow(String label, double amount, {bool bold = false, Color? color, bool inBrackets = false}) {
+    final formatted = inBrackets ? '(${fmt.format(amount.abs())})' : fmt.format(amount);
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
       decoration: BoxDecoration(
@@ -456,9 +501,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ),
           ),
           Text(
-            fmt.format(amount),
+            formatted,
             style: TextStyle(
-              fontWeight: bold ? FontWeight.bold : FontWeight.w600,
+                            fontWeight: bold ? FontWeight.bold : FontWeight.w600,
               fontSize: bold ? 14 : 13,
               color: color ?? Colors.black87,
             ),
@@ -480,8 +525,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
         return _buildWhtReportView();
       case 'Income Tax & Pension Declaration Report':
         return _buildIncomeTaxAndPensionDeclarationView();
-      case 'VAT & WHT Audit Report':
-        return _buildVatAndWhtAuditView();
+      case 'VAT Audit Report':
+        return _buildVatAuditView();
+      case 'WHT Audit Report':
+        return _buildWhtAuditView();
       case 'General Audit Report':
         return _buildGeneralAuditView();
       case 'Payroll Registration Sheet':
@@ -492,6 +539,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         return _buildTrialBalanceView();
       case 'Comprehensive Income Statement':
         return _buildComprehensiveIncomeStatementView();
+      case 'Retained Earnings Statement':
+        return _buildRetainedEarningsStatementView();
       case 'Statement of Financial Position':
         return _buildStatementOfFinancialPositionView();
       case 'Statement of Cash Flows':
@@ -503,43 +552,34 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
-  // ===========================================================================
-  // 1. VAT DECLARATION REPORT (OUTPUT VAT & INPUT VAT FULL BREAKDOWN)
-  // ===========================================================================
   Widget _buildVatDeclarationView() {
     final stdSales = (vatData['std_taxable_sales'] as num?)?.toDouble() ?? 0.0;
     final zeroSales = (vatData['zero_rated_sales'] as num?)?.toDouble() ?? 0.0;
     final exemptSales = (vatData['exempt_sales'] as num?)?.toDouble() ?? 0.0;
     final outputVat = (vatData['output_vat'] as num?)?.toDouble() ?? 0.0;
-
     final stdPurch = (vatData['std_taxable_purchases'] as num?)?.toDouble() ?? 0.0;
     final zeroPurch = (vatData['zero_rated_purchases'] as num?)?.toDouble() ?? 0.0;
     final exemptPurch = (vatData['exempt_purchases'] as num?)?.toDouble() ?? 0.0;
     final inputVat = (vatData['input_vat'] as num?)?.toDouble() ?? 0.0;
-
     final netVat = outputVat - inputVat;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Text('SECTION A: OUTPUT VAT (SALES & SUPPLIES)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        const SizedBox(height: 6),
         _buildSummaryRow('10. Standard Taxable Sales (15%)', stdSales),
         _buildSummaryRow('15. Zero-Rated Sales (0%)', zeroSales),
         _buildSummaryRow('20. Exempt Sales', exemptSales),
         _buildSummaryRow('25. Total Sales', stdSales + zeroSales + exemptSales, bold: true),
         _buildSummaryRow('30. Output VAT Collected (15%)', outputVat, bold: true),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         const Text('SECTION B: INPUT VAT (PURCHASES & EXPENSES)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        const SizedBox(height: 6),
         _buildSummaryRow('40. Standard Taxable Purchases (15%)', stdPurch),
         _buildSummaryRow('45. Zero-Rated Purchases (0%)', zeroPurch),
         _buildSummaryRow('50. Exempt Purchases', exemptPurch),
         _buildSummaryRow('55. Total Purchases', stdPurch + zeroPurch + exemptPurch, bold: true),
         _buildSummaryRow('60. Creditable Input VAT (15%)', inputVat, bold: true),
-        const SizedBox(height: 16),
-        const Text('SECTION C: NET VAT SETTLEMENT', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        const SizedBox(height: 6),
+        const SizedBox(height: 14),
         _buildSummaryRow(
           netVat >= 0 ? '70. Net VAT Payable' : '75. Net VAT Credit Carried Forward',
           netVat.abs(),
@@ -549,145 +589,61 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ],
     );
   }
-    // ===========================================================================
-  // 2. VAT REPORT (MONTHLY, ANNUALLY & MULTI-YEAR)
-  // ===========================================================================
+
   Widget _buildVatReportView() {
-    final vatDocs = sourceDocs.where((d) {
-      final type = d['doc_type']?.toString() ?? '';
-      return type == 'Sales Invoice' || type == 'Purchase Bill';
-    }).toList();
+    final vatDocs = sourceDocs.where((d) => d['doc_type'] == 'Sales Invoice' || d['doc_type'] == 'Purchase Bill').toList();
+    if (vatDocs.isEmpty) return const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No VAT transactions found for the selected period.')));
 
-    if (vatDocs.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(24),
-        child: Center(child: Text('No VAT transactions found for the selected period.')),
-      );
-    }
-
-    final isMultiYear = selectedPeriodMode == 'Multi-Year';
-    final Map<String, Map<String, double>> grouped = {};
-    for (final d in vatDocs) {
-      final date = d['doc_date']?.toString() ?? '';
-      final key = isMultiYear && date.length >= 4
-          ? date.substring(0, 4)
-          : (date.length >= 7 ? date.substring(0, 7) : 'Unknown');
-      grouped.putIfAbsent(key, () => {'sales': 0.0, 'outVat': 0.0, 'purch': 0.0, 'inVat': 0.0});
-      final base = (d['base_amount'] as num?)?.toDouble() ?? 0.0;
-      final vat = (d['vat_amount'] as num?)?.toDouble() ?? 0.0;
-      if (d['doc_type'] == 'Sales Invoice') {
-        grouped[key]!['sales'] = grouped[key]!['sales']! + base;
-        grouped[key]!['outVat'] = grouped[key]!['outVat']! + vat;
-      } else {
-        grouped[key]!['purch'] = grouped[key]!['purch']! + base;
-        grouped[key]!['inVat'] = grouped[key]!['inVat']! + vat;
-      }
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowColor: WidgetStateProperty.all(const Color(0xFFE9EEF5)),
-            columns: [
-              DataColumn(label: Text(isMultiYear ? 'Year' : 'Month (YYYY-MM)')),
-              const DataColumn(label: Text('Total Sales'), numeric: true),
-              const DataColumn(label: Text('Output VAT'), numeric: true),
-              const DataColumn(label: Text('Total Purchases'), numeric: true),
-              const DataColumn(label: Text('Input VAT'), numeric: true),
-              const DataColumn(label: Text('Net VAT'), numeric: true),
-            ],
-            rows: grouped.entries.map((e) {
-              final net = e.value['outVat']! - e.value['inVat']!;
-              return DataRow(cells: [
-                DataCell(Text(e.key, style: const TextStyle(fontWeight: FontWeight.bold))),
-                DataCell(Text(fmt.format(e.value['sales']!))),
-                DataCell(Text(fmt.format(e.value['outVat']!))),
-                DataCell(Text(fmt.format(e.value['purch']!))),
-                DataCell(Text(fmt.format(e.value['inVat']!))),
-                DataCell(Text(fmt.format(net), style: const TextStyle(fontWeight: FontWeight.bold))),
-              ]);
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 16),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            columns: const [
-              DataColumn(label: Text('Date')),
-              DataColumn(label: Text('Type')),
-              DataColumn(label: Text('FS / Ref No.')),
-              DataColumn(label: Text('Party Name')),
-              DataColumn(label: Text('TIN')),
-              DataColumn(label: Text('VAT Type')),
-              DataColumn(label: Text('Amount'), numeric: true),
-              DataColumn(label: Text('VAT'), numeric: true),
-            ],
-            rows: vatDocs.map((d) {
-              return DataRow(cells: [
-                DataCell(Text(d['doc_date']?.toString() ?? '')),
-                DataCell(Text(d['doc_type']?.toString() ?? '')),
-                DataCell(Text('${d['fs_no'] ?? ''} / ${d['reference_no'] ?? ''}')),
-                DataCell(Text(d['party_name']?.toString() ?? '')),
-                DataCell(Text(d['party_tin']?.toString() ?? '')),
-                DataCell(Text(d['supply_category']?.toString() ?? '')),
-                DataCell(Text(fmt.format((d['base_amount'] as num?)?.toDouble() ?? 0.0))),
-                DataCell(Text(fmt.format((d['vat_amount'] as num?)?.toDouble() ?? 0.0))),
-              ]);
-            }).toList(),
-          ),
-        ),
-      ],
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: DataTable(
+        headingRowColor: WidgetStateProperty.all(const Color(0xFFE9EEF5)),
+        columns: const [
+          DataColumn(label: Text('Date')),
+          DataColumn(label: Text('Type')),
+          DataColumn(label: Text('FS / Ref No.')),
+          DataColumn(label: Text('Party Name')),
+          DataColumn(label: Text('TIN')),
+          DataColumn(label: Text('VAT Type')),
+          DataColumn(label: Text('Amount'), numeric: true),
+          DataColumn(label: Text('VAT'), numeric: true),
+        ],
+        rows: vatDocs.map((d) => DataRow(cells: [
+          DataCell(Text(d['doc_date']?.toString() ?? '')),
+          DataCell(Text(d['doc_type']?.toString() ?? '')),
+          DataCell(Text('${d['fs_no'] ?? ''} / ${d['reference_no'] ?? ''}')),
+          DataCell(Text(d['party_name']?.toString() ?? '')),
+          DataCell(Text(d['party_tin']?.toString() ?? '')),
+          DataCell(Text(d['supply_category']?.toString() ?? '')),
+          DataCell(Text(fmt.format((d['base_amount'] as num?)?.toDouble() ?? 0.0))),
+          DataCell(Text(fmt.format((d['vat_amount'] as num?)?.toDouble() ?? 0.0))),
+        ])).toList(),
+      ),
     );
   }
 
-  // ===========================================================================
-  // 3. WHT DECLARATION REPORT
-  // ===========================================================================
   Widget _buildWhtDeclarationView() {
     final base3 = (whtData['base_3_pct'] as num?)?.toDouble() ?? 0.0;
     final wht3 = (whtData['wht_3_pct'] as num?)?.toDouble() ?? 0.0;
     final base30 = (whtData['base_30_pct'] as num?)?.toDouble() ?? 0.0;
     final wht30 = (whtData['wht_30_pct'] as num?)?.toDouble() ?? 0.0;
-    final baseOther = (whtData['base_other_pct'] as num?)?.toDouble() ?? 0.0;
-    final whtOther = (whtData['wht_other_pct'] as num?)?.toDouble() ?? 0.0;
     final totalWht = (whtData['total_wht_payable'] as num?)?.toDouble() ?? 0.0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('SECTION A: 3% WITHHOLDING TAX (LICENSED & TIN SUPPLIERS)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
         _buildSummaryRow('10. Gross Payments Subject to 3% WHT', base3),
         _buildSummaryRow('15. Withholding Tax Deducted at 3%', wht3, bold: true),
-        const SizedBox(height: 14),
-        const Text('SECTION B: 30% WITHHOLDING TAX (UNLICENSED / NO-TIN SUPPLIERS)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
         _buildSummaryRow('20. Gross Payments Subject to 30% WHT', base30),
         _buildSummaryRow('25. Withholding Tax Deducted at 30%', wht30, bold: true),
-        if (whtOther > 0) ...[
-          const SizedBox(height: 14),
-          _buildSummaryRow('28. Other WHT Payments Base', baseOther),
-          _buildSummaryRow('29. Other WHT Deducted', whtOther, bold: true),
-        ],
-        const SizedBox(height: 14),
         _buildSummaryRow('30. Total Withholding Tax Payable', totalWht, bold: true, color: Colors.red.shade800),
       ],
     );
   }
 
-  // ===========================================================================
-  // 4. WHT REPORT
-  // ===========================================================================
   Widget _buildWhtReportView() {
     final whtDocs = sourceDocs.where((d) => ((d['wht_amount'] as num?)?.toDouble() ?? 0.0) > 0).toList();
-    if (whtDocs.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(24),
-        child: Center(child: Text('No Withholding Tax transactions found for the selected period.')),
-      );
-    }
+    if (whtDocs.isEmpty) return const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No Withholding Tax transactions found.')));
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -702,30 +658,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
           DataColumn(label: Text('WHT Rate'), numeric: true),
           DataColumn(label: Text('WHT Amount'), numeric: true),
         ],
-        rows: whtDocs.map((d) {
-          return DataRow(cells: [
-            DataCell(Text(d['doc_date']?.toString() ?? '')),
-            DataCell(Text(d['reference_no']?.toString() ?? '')),
-            DataCell(Text(d['party_name']?.toString() ?? '')),
-            DataCell(Text(d['party_tin']?.toString() ?? '')),
-            DataCell(Text(fmt.format((d['base_amount'] as num?)?.toDouble() ?? 0.0))),
-            DataCell(Text('${(d['wht_rate'] as num?)?.toDouble() ?? 0.0}%')),
-            DataCell(Text(fmt.format((d['wht_amount'] as num?)?.toDouble() ?? 0.0), style: const TextStyle(fontWeight: FontWeight.bold))),
-          ]);
-        }).toList(),
+        rows: whtDocs.map((d) => DataRow(cells: [
+          DataCell(Text(d['doc_date']?.toString() ?? '')),
+          DataCell(Text(d['reference_no']?.toString() ?? '')),
+          DataCell(Text(d['party_name']?.toString() ?? '')),
+          DataCell(Text(d['party_tin']?.toString() ?? '')),
+          DataCell(Text(fmt.format((d['base_amount'] as num?)?.toDouble() ?? 0.0))),
+          DataCell(Text('${(d['wht_rate'] as num?)?.toDouble() ?? 0.0}%')),
+          DataCell(Text(fmt.format((d['wht_amount'] as num?)?.toDouble() ?? 0.0), style: const TextStyle(fontWeight: FontWeight.bold))),
+        ])).toList(),
       ),
     );
   }
 
-  // ===========================================================================
-  // 5. INCOME TAX & PENSION DECLARATION REPORT
-  // ===========================================================================
   Widget _buildIncomeTaxAndPensionDeclarationView() {
-    double totalTaxableGross = 0.0;
-    double totalEit = 0.0;
-    double totalEmpPension = 0.0;
-    double totalCompPension = 0.0;
-
+    double totalTaxableGross = 0.0, totalEit = 0.0, totalEmpPension = 0.0, totalCompPension = 0.0;
     for (final p in payrollRows) {
       totalTaxableGross += (p['taxable_income'] as num?)?.toDouble() ?? 0.0;
       totalEit += (p['income_tax'] as num?)?.toDouble() ?? 0.0;
@@ -736,46 +683,93 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('SECTION A: EMPLOYMENT INCOME TAX DECLARATION', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        const SizedBox(height: 6),
         _buildSummaryRow('Number of Declared Employees', payrollRows.length.toDouble()),
         _buildSummaryRow('Total Taxable Gross Salary', totalTaxableGross, bold: true),
         _buildSummaryRow('Total Employment Income Tax Payable', totalEit, bold: true, color: Colors.red.shade800),
-        const SizedBox(height: 16),
-        const Text('SECTION B: PENSION CONTRIBUTION DECLARATION', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        const SizedBox(height: 6),
         _buildSummaryRow('Employee Pension Contribution (7%)', totalEmpPension),
         _buildSummaryRow('Employer Pension Contribution (11%)', totalCompPension),
-        _buildSummaryRow('Total Pension Contribution Payable (18%)', totalEmpPension + totalCompPension, bold: true, color: const Color(0xFF17365D)),
+        _buildSummaryRow('Total Pension Contribution Payable (18%)', totalEmpPension + totalCompPension, bold: true),
+      ],
+    );
+  }
+    // ===========================================================================
+  // 6, 7 & 8. SEPARATE VAT AUDIT, WHT AUDIT & GENERAL AUDIT + NARRATIVE DETAIL
+  // ===========================================================================
+  Widget _buildAuditNarrativeBox() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 16),
+        const Text(
+          'AUDIT OPINION / NARRATIVE DETAIL (INCLUDED IN PRINT / PDF)',
+          style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: auditNarrativeCtrl,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            hintText: 'Enter audit opinion, findings, or narrative detail...',
+          ),
+        ),
       ],
     );
   }
 
-  // ===========================================================================
-    // 6 & 7. VAT & WHT AUDIT REPORT + GENERAL AUDIT REPORT
-  // ===========================================================================
-  Widget _buildVatAndWhtAuditView() {
+  Widget _buildVatAuditView() {
     final salesDocs = sourceDocs.where((d) => d['doc_type'] == 'Sales Invoice').toList();
     final purchDocs = sourceDocs.where((d) => d['doc_type'] == 'Purchase Bill').toList();
     final missingFs = salesDocs.where((d) => (d['fs_no']?.toString().trim() ?? '').isEmpty).length;
     final missingTin = purchDocs.where((d) => (d['party_tin']?.toString().trim() ?? '').isEmpty).length;
+    final stdSales = (vatData['std_taxable_sales'] as num?)?.toDouble() ?? 0.0;
+    final zeroSales = (vatData['zero_rated_sales'] as num?)?.toDouble() ?? 0.0;
+    final exemptSales = (vatData['exempt_sales'] as num?)?.toDouble() ?? 0.0;
     final outVat = (vatData['output_vat'] as num?)?.toDouble() ?? 0.0;
+    final stdPurch = (vatData['std_taxable_purchases'] as num?)?.toDouble() ?? 0.0;
     final inVat = (vatData['input_vat'] as num?)?.toDouble() ?? 0.0;
-    final totalWht = (whtData['total_wht_payable'] as num?)?.toDouble() ?? 0.0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildSummaryRow('Audited Sales Invoices Count', salesDocs.length.toDouble()),
         _buildSummaryRow('Audited Purchase Bills Count', purchDocs.length.toDouble()),
-        _buildSummaryRow('Sales Missing EFD / FS Number', missingFs.toDouble(),
+        _buildSummaryRow('Sales Invoices Missing EFD / FS Number', missingFs.toDouble(),
             color: missingFs > 0 ? Colors.red.shade800 : Colors.green.shade800),
-        _buildSummaryRow('Purchases Missing Vendor TIN', missingTin.toDouble(),
+        _buildSummaryRow('Purchase Bills Missing Supplier TIN', missingTin.toDouble(),
             color: missingTin > 0 ? Colors.red.shade800 : Colors.green.shade800),
-        _buildSummaryRow('Audited Output VAT', outVat, bold: true),
-        _buildSummaryRow('Audited Input VAT', inVat, bold: true),
-        _buildSummaryRow('Net VAT Payable / (Credit)', outVat - inVat, bold: true),
-        _buildSummaryRow('Audited Withholding Tax Payable', totalWht, bold: true),
+        _buildSummaryRow('Audited Standard Taxable Sales (15%)', stdSales),
+        _buildSummaryRow('Audited Zero-Rated & Exempt Sales', zeroSales + exemptSales),
+        _buildSummaryRow('Audited Output VAT Collected (15%)', outVat, bold: true),
+        _buildSummaryRow('Audited Standard Taxable Purchases (15%)', stdPurch),
+        _buildSummaryRow('Audited Creditable Input VAT (15%)', inVat, bold: true),
+        _buildSummaryRow('Audited Net VAT Payable / (Credit)', outVat - inVat, bold: true, color: const Color(0xFF17365D)),
+        _buildAuditNarrativeBox(),
+      ],
+    );
+  }
+
+  Widget _buildWhtAuditView() {
+    final whtDocs = sourceDocs.where((d) => ((d['wht_amount'] as num?)?.toDouble() ?? 0.0) > 0).toList();
+    final missingTin = whtDocs.where((d) => (d['party_tin']?.toString().trim() ?? '').isEmpty).length;
+    final base3 = (whtData['base_3_pct'] as num?)?.toDouble() ?? 0.0;
+    final wht3 = (whtData['wht_3_pct'] as num?)?.toDouble() ?? 0.0;
+    final base30 = (whtData['base_30_pct'] as num?)?.toDouble() ?? 0.0;
+    final wht30 = (whtData['wht_30_pct'] as num?)?.toDouble() ?? 0.0;
+    final totalWht = (whtData['total_wht_payable'] as num?)?.toDouble() ?? 0.0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildSummaryRow('Audited WHT Vouchers Count', whtDocs.length.toDouble()),
+        _buildSummaryRow('WHT Transactions Missing Supplier TIN', missingTin.toDouble(),
+            color: missingTin > 0 ? Colors.red.shade800 : Colors.green.shade800),
+        _buildSummaryRow('Audited Gross Payments Subject to 3% WHT', base3),
+        _buildSummaryRow('Audited 3% Withholding Tax Deducted', wht3, bold: true),
+        _buildSummaryRow('Audited Gross Payments Subject to 30% WHT', base30),
+        _buildSummaryRow('Audited 30% Withholding Tax Deducted', wht30, bold: true),
+        _buildSummaryRow('Total Audited Withholding Tax Payable', totalWht, bold: true, color: const Color(0xFF17365D)),
+        _buildAuditNarrativeBox(),
       ],
     );
   }
@@ -806,14 +800,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
         const SizedBox(height: 12),
         const Text('2. COMPREHENSIVE INCOME STATEMENT AUDIT', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        _buildSummaryRow('Total Revenues Audited', inc['revenue']!),
-        _buildSummaryRow('Total COGS & Expenses Audited', inc['cogs']! + inc['operatingExp']!),
+        _buildSummaryRow('Net Sales Revenues Audited', inc['netRevenue']!),
+        _buildSummaryRow('Net Cost of Goods Sold Audited', inc['netCogs']!),
+        _buildSummaryRow('Operating Expenses Audited', inc['operatingExp']!),
         _buildSummaryRow('Audited Profit Before Tax', inc['profitBeforeTax']!),
         _buildSummaryRow('Audited Tax Expense ($taxCategory)', inc['incomeTax']!),
         _buildSummaryRow('Audited Net Profit After Tax', inc['netIncome']!, bold: true),
         const SizedBox(height: 12),
         const Text('3. STATEMENT OF FINANCIAL POSITION AUDIT', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        _buildSummaryRow('Audited Total Assets', sfp['totalAssets']!),
+        _buildSummaryRow('Audited Total Assets (Net Book Value)', sfp['totalAssets']!),
         _buildSummaryRow('Audited Total Capital & Liabilities', sfp['totalCapitalAndLiab']!),
         _buildSummaryRow(
           sfpBalanced ? 'Statement of Financial Position: BALANCED' : 'Statement of Financial Position: VARIANCE',
@@ -821,11 +816,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
           bold: true,
           color: sfpBalanced ? Colors.green.shade800 : Colors.red.shade800,
         ),
+        _buildAuditNarrativeBox(),
       ],
     );
   }
-    // ===========================================================================
-  // 8. PAYROLL REGISTRATION SHEET (15 COLUMNS + TOTAL ROW)
+
+  // ===========================================================================
+  // 9. PAYROLL REGISTRATION SHEET (15 COLUMNS + TOTAL ROW)
   // ===========================================================================
   Widget _buildPayrollRegistrationSheetView() {
     if (payrollRows.isEmpty) {
@@ -886,7 +883,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           DataColumn(label: Text('EIT'), numeric: true),
           DataColumn(label: Text('PC (7%)'), numeric: true),
           DataColumn(label: Text('Other Deduction'), numeric: true),
-          DataColumn(label: Text('Total Deduction'), numeric: true),
+                    DataColumn(label: Text('Total Deduction'), numeric: true),
           DataColumn(label: Text('Net Pay'), numeric: true),
         ],
         rows: [
@@ -939,42 +936,42 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   // ===========================================================================
-  // 9. GENERAL LEDGER REPORT
+  // 10. GENERAL LEDGER REPORT (8 COLUMNS + BEGINNING / CHANGE / ENDING BALANCE)
   // ===========================================================================
   Widget _buildGeneralLedgerView() {
-    final filtered = selectedLedgerAccountId == 'ALL'
-        ? journalRows
-        : journalRows.where((j) => j['account_id']?.toString() == selectedLedgerAccountId).toList();
+    final targetAccounts = selectedLedgerAccountId == 'ALL'
+        ? chartAccounts
+        : chartAccounts.where((a) => a['account_id']?.toString() == selectedLedgerAccountId).toList();
 
-    if (filtered.isEmpty) {
+    if (targetAccounts.isEmpty) {
       return const Padding(
         padding: EdgeInsets.all(24),
-        child: Center(child: Text('No General Ledger entries found for the selected period.')),
+        child: Center(child: Text('No accounts found in Chart of Accounts.')),
       );
     }
 
-    final Map<String, List<Map<String, dynamic>>> grouped = {};
-    for (final j in filtered) {
-      final id = j['account_id']?.toString() ?? 'Unknown';
-      grouped.putIfAbsent(id, () => []).add(j);
-    }
-
-    final sortedIds = grouped.keys.toList()..sort();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: sortedIds.map((accId) {
-        final entries = grouped[accId]!;
-        final meta = chartAccounts.firstWhere(
-          (a) => a['account_id']?.toString() == accId,
-          orElse: () => {'account_name': entries.first['account_name'] ?? '', 'type': '', 'balance': 0.0},
-        );
-        final accType = meta['type']?.toString() ?? '';
-        final isDebitNormal = accType.contains('Asset') ||
-            accType == 'Expense' ||
-            accType == 'COGS' ||
-            accType == 'Drawings' ||
-            accType == 'Dividend';
-        double running = (meta['balance'] as num?)?.toDouble() ?? 0.0;
+      children: targetAccounts.map((meta) {
+        final accId = meta['account_id']?.toString() ?? '';
+        final accName = meta['account_name']?.toString() ?? '';
+        final isDrNormal = _isDebitNormalAccount(meta);
+        final normalLabel = isDrNormal ? 'Debit' : 'Credit';
+        final beginningBal = (meta['balance'] as num?)?.toDouble() ?? 0.0;
+
+        final entries = journalRows.where((j) => j['account_id']?.toString() == accId).toList();
+        double totalDr = 0.0;
+        double totalCr = 0.0;
+        for (final e in entries) {
+          totalDr += (e['debit'] as num?)?.toDouble() ?? 0.0;
+          totalCr += (e['credit'] as num?)?.toDouble() ?? 0.0;
+        }
+        final currentChange = isDrNormal ? (totalDr - totalCr) : (totalCr - totalDr);
+        final endingBal = beginningBal + currentChange;
+
+        if (entries.isEmpty && beginningBal == 0 && selectedLedgerAccountId == 'ALL') {
+          return const SizedBox.shrink();
+        }
 
         return Container(
           margin: const EdgeInsets.only(bottom: 16),
@@ -985,30 +982,61 @@ class _ReportsScreenState extends State<ReportsScreen> {
               Container(
                 padding: const EdgeInsets.all(10),
                 color: const Color(0xFFE9EEF5),
-                child: Text('$accId - ${meta['account_name']}', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('$accId - $accName (Normal Balance: $normalLabel)',
+                        style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Beginning Balance: ${fmt.format(beginningBal)}  |  Current Change: ${fmt.format(currentChange)}  |  Ending Balance: ${fmt.format(endingBal)}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
               ),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
                   columns: const [
                     DataColumn(label: Text('Date')),
+                    DataColumn(label: Text('Reference No')),
+                    DataColumn(label: Text('Acc ID')),
+                    DataColumn(label: Text('Account')),
                     DataColumn(label: Text('Description')),
-                    DataColumn(label: Text('Debit'), numeric: true),
-                    DataColumn(label: Text('Credit'), numeric: true),
-                    DataColumn(label: Text('Balance'), numeric: true),
+                    DataColumn(label: Text('Dr Balance'), numeric: true),
+                    DataColumn(label: Text('Cr Balance'), numeric: true),
+                    DataColumn(label: Text('Normal Balance')),
                   ],
-                  rows: entries.map((e) {
-                    final dr = (e['debit'] as num?)?.toDouble() ?? 0.0;
-                    final cr = (e['credit'] as num?)?.toDouble() ?? 0.0;
-                    running += isDebitNormal ? (dr - cr) : (cr - dr);
-                    return DataRow(cells: [
-                      DataCell(Text(e['date']?.toString() ?? '')),
-                      DataCell(Text(e['description']?.toString() ?? '')),
-                      DataCell(Text(dr > 0 ? fmt.format(dr) : '-')),
-                      DataCell(Text(cr > 0 ? fmt.format(cr) : '-')),
-                                            DataCell(Text(fmt.format(running), style: const TextStyle(fontWeight: FontWeight.bold))),
-                    ]);
-                  }).toList(),
+                  rows: [
+                    ...entries.map((e) {
+                      final dr = (e['debit'] as num?)?.toDouble() ?? 0.0;
+                      final cr = (e['credit'] as num?)?.toDouble() ?? 0.0;
+                      return DataRow(cells: [
+                        DataCell(Text(e['date']?.toString() ?? '')),
+                        DataCell(Text(e['reference_no']?.toString() ?? '-')),
+                        DataCell(Text(accId)),
+                        DataCell(Text(accName)),
+                        DataCell(Text(e['description']?.toString() ?? '')),
+                        DataCell(Text(dr > 0 ? fmt.format(dr) : '-')),
+                        DataCell(Text(cr > 0 ? fmt.format(cr) : '-')),
+                        DataCell(Text(normalLabel)),
+                      ]);
+                    }),
+                    DataRow(
+                      color: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
+                      cells: [
+                        const DataCell(Text('')),
+                        const DataCell(Text('SUMMARY', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataCell(Text(accId, style: const TextStyle(fontWeight: FontWeight.bold))),
+                        DataCell(Text('Beg: ${fmt.format(beginningBal)}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                        DataCell(Text('Change: ${fmt.format(currentChange)}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                        DataCell(Text(fmt.format(totalDr), style: const TextStyle(fontWeight: FontWeight.bold))),
+                        DataCell(Text(fmt.format(totalCr), style: const TextStyle(fontWeight: FontWeight.bold))),
+                        DataCell(Text('End: ${fmt.format(endingBal)}', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D)))),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1017,10 +1045,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
       }).toList(),
     );
   }
+    // ===========================================================================
+  // 11. TRIAL BALANCE (LESS LIQUIDITY -> HIGHER LIQUIDITY + CONTRA FIXED)
+  // ===========================================================================
+  double _netAccountBalance(Map<String, dynamic> r) {
+    final isDrNormal = _isDebitNormalAccount(r);
+    final open = (r['opening_balance'] as num?)?.toDouble() ?? 0.0;
+    final dr = (r['total_debit'] as num?)?.toDouble() ?? 0.0;
+    final cr = (r['total_credit'] as num?)?.toDouble() ?? 0.0;
+    return isDrNormal ? (open + dr - cr) : (open + cr - dr);
+  }
 
-  // ===========================================================================
-  // 10. TRIAL BALANCE (4 COLUMNS: ACCOUNT ID, ACCOUNT NAME, DEBIT, CREDIT)
-  // ===========================================================================
   Widget _buildTrialBalanceView() {
     if (trialBalanceRows.isEmpty) {
       return const Padding(
@@ -1034,20 +1069,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final List<DataRow> rows = [];
 
     for (final r in trialBalanceRows) {
-      final type = r['type']?.toString() ?? '';
-      final open = (r['opening_balance'] as num?)?.toDouble() ?? 0.0;
-      final dr = (r['total_debit'] as num?)?.toDouble() ?? 0.0;
-      final cr = (r['total_credit'] as num?)?.toDouble() ?? 0.0;
+      final isDrNormal = _isDebitNormalAccount(r);
+      final net = _netAccountBalance(r);
 
-      final isDebitNormal = type.contains('Asset') ||
-          type == 'Expense' ||
-          type == 'COGS' ||
-          type == 'Drawings' ||
-          type == 'Dividend';
-      final net = isDebitNormal ? (open + dr - cr) : (open + cr - dr);
-
-      final endingDr = isDebitNormal ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
-      final endingCr = !isDebitNormal ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
+      final endingDr = isDrNormal ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
+      final endingCr = !isDrNormal ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
 
       sumDebit += endingDr;
       sumCredit += endingCr;
@@ -1055,6 +1081,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       rows.add(DataRow(cells: [
         DataCell(Text(r['account_id']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.bold))),
         DataCell(Text(r['account_name']?.toString() ?? '')),
+        DataCell(Text(r['type']?.toString() ?? '')),
         DataCell(Text(endingDr > 0 ? fmt.format(endingDr) : '-')),
         DataCell(Text(endingCr > 0 ? fmt.format(endingCr) : '-')),
       ]));
@@ -1065,6 +1092,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       cells: [
         const DataCell(Text('')),
         const DataCell(Text('TOTAL TRIAL BALANCE', style: TextStyle(fontWeight: FontWeight.bold))),
+        const DataCell(Text('')),
         DataCell(Text(fmt.format(sumDebit), style: const TextStyle(fontWeight: FontWeight.bold))),
         DataCell(Text(fmt.format(sumCredit), style: const TextStyle(fontWeight: FontWeight.bold))),
       ],
@@ -1077,6 +1105,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         columns: const [
           DataColumn(label: Text('Account ID')),
           DataColumn(label: Text('Account Name')),
+          DataColumn(label: Text('Account Type')),
           DataColumn(label: Text('Debit Balance'), numeric: true),
           DataColumn(label: Text('Credit Balance'), numeric: true),
         ],
@@ -1086,40 +1115,55 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   // ===========================================================================
-  // 11. COMPREHENSIVE INCOME STATEMENT (WITH AUTO COGS & LINKED REVENUES)
+  // 12. COMPREHENSIVE INCOME STATEMENT (ALL ACCOUNTS + CONTRA DEDUCTIONS)
   // ===========================================================================
   Map<String, double> _computeIncomeStatementTotals() {
-    double totalRevenue = 0.0;
-    double totalCogs = 0.0;
+    double grossRevenue = 0.0;
+    double contraRevenue = 0.0;
+    double grossCogs = 0.0;
+    double contraCogs = 0.0;
     double totalOperatingExp = 0.0;
 
     for (final r in trialBalanceRows) {
       final type = r['type']?.toString() ?? '';
-      final open = (r['opening_balance'] as num?)?.toDouble() ?? 0.0;
-      final dr = (r['total_debit'] as num?)?.toDouble() ?? 0.0;
-      final cr = (r['total_credit'] as num?)?.toDouble() ?? 0.0;
+      final isContra = _isContraAccount(r);
+      final net = _netAccountBalance(r);
 
-      if (type == 'Revenue') {
-        totalRevenue += (open + cr - dr);
-      } else if (type == 'COGS') {
-        totalCogs += (open + dr - cr);
-      } else if (type == 'Expense') {
-        totalOperatingExp += (open + dr - cr);
+      if (type == 'Income') {
+        if (isContra) {
+          contraRevenue += net;
+        } else {
+          grossRevenue += net;
+        }
+      } else if (type == 'Cost of Sales') {
+        if (isContra) {
+          contraCogs += net;
+        } else {
+          grossCogs += net;
+        }
+      } else if (type == 'Expenses') {
+        totalOperatingExp += net;
       }
     }
 
-    final grossProfit = totalRevenue - totalCogs;
+    final netRevenue = grossRevenue - contraRevenue;
+    final netCogs = grossCogs - contraCogs;
+    final grossProfit = netRevenue - netCogs;
     final profitBeforeTax = grossProfit - totalOperatingExp;
     final incomeTax = DatabaseHelper.calculateBusinessIncomeTax(
       taxCategory: taxCategory,
-      grossTurnover: totalRevenue,
+      grossTurnover: netRevenue,
       profitBeforeTax: profitBeforeTax,
     );
     final netIncome = profitBeforeTax - incomeTax;
 
     return {
-      'revenue': totalRevenue,
-      'cogs': totalCogs,
+      'grossRevenue': grossRevenue,
+      'contraRevenue': contraRevenue,
+      'netRevenue': netRevenue,
+      'grossCogs': grossCogs,
+      'contraCogs': contraCogs,
+      'netCogs': netCogs,
       'grossProfit': grossProfit,
       'operatingExp': totalOperatingExp,
       'profitBeforeTax': profitBeforeTax,
@@ -1130,12 +1174,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Widget _buildComprehensiveIncomeStatementView() {
     final totals = _computeIncomeStatementTotals();
-    final revRows = trialBalanceRows.where((r) => r['type'] == 'Revenue').toList();
-    final cogsRows = trialBalanceRows.where((r) => r['type'] == 'COGS').toList();
-    final expRows = trialBalanceRows.where((r) => r['type'] == 'Expense').toList();
+    final revRows = trialBalanceRows.where((r) => r['type'] == 'Income').toList();
+    final cogsRows = trialBalanceRows.where((r) => r['type'] == 'Cost of Sales').toList();
+    final expRows = trialBalanceRows.where((r) => r['type'] == 'Expenses').toList();
 
     final taxLabel = taxCategory == 'Category B'
-        ? 'Business Income Tax (Category B: 2% - 9% of Total Revenues)'
+        ? 'Business Income Tax (Category B: 2% - 9% of Net Revenues)'
         : 'Business Profit Tax (Category A: 30% of Profit Before Tax)';
 
     return Column(
@@ -1143,31 +1187,34 @@ class _ReportsScreenState extends State<ReportsScreen> {
       children: [
         const Text('REVENUES', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
         ...revRows.map((r) {
-          final amt = ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
-              ((r['total_credit'] as num?)?.toDouble() ?? 0.0) -
-              ((r['total_debit'] as num?)?.toDouble() ?? 0.0);
-          return _buildSummaryRow('${r['account_id']} - ${r['account_name']}', amt);
+          final isContra = _isContraAccount(r);
+          final amt = _netAccountBalance(r);
+          return _buildSummaryRow(
+            '${r['account_id']} - ${r['account_name']}',
+            amt,
+            inBrackets: isContra,
+            color: isContra ? Colors.red.shade800 : null,
+          );
         }),
-        _buildSummaryRow('Total Revenues', totals['revenue']!, bold: true),
+        _buildSummaryRow('Net Sales Revenues', totals['netRevenue']!, bold: true),
         const SizedBox(height: 12),
         const Text('COST OF GOODS SOLD (COGS)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
         ...cogsRows.map((r) {
-          final amt = ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
-              ((r['total_debit'] as num?)?.toDouble() ?? 0.0) -
-              ((r['total_credit'] as num?)?.toDouble() ?? 0.0);
-          return _buildSummaryRow('${r['account_id']} - ${r['account_name']}', amt);
+          final isContra = _isContraAccount(r);
+          final amt = _netAccountBalance(r);
+          return _buildSummaryRow(
+            '${r['account_id']} - ${r['account_name']}',
+            amt,
+            inBrackets: isContra,
+            color: isContra ? Colors.green.shade800 : null,
+          );
         }),
-        _buildSummaryRow('Total Cost of Goods Sold', totals['cogs']!, bold: true),
+        _buildSummaryRow('Net Cost of Goods Sold', totals['netCogs']!, bold: true),
         _buildSummaryRow('Gross Profit', totals['grossProfit']!, bold: true, color: const Color(0xFF17365D)),
         const SizedBox(height: 12),
         const Text('OPERATIONS & ADMINISTRATION EXPENSES', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        ...expRows.map((r) {
-          final amt = ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
-              ((r['total_debit'] as num?)?.toDouble() ?? 0.0) -
-              ((r['total_credit'] as num?)?.toDouble() ?? 0.0);
-          return _buildSummaryRow('${r['account_id']} - ${r['account_name']}', amt);
-        }),
-        _buildSummaryRow('Total Operations & Administration Expenses', totals['operatingExp']!, bold: true),
+        ...expRows.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', _netAccountBalance(r))),
+        _buildSummaryRow('Total Operating Expenses', totals['operatingExp']!, bold: true),
         const SizedBox(height: 12),
         _buildSummaryRow('Profit Before Tax', totals['profitBeforeTax']!, bold: true),
         _buildSummaryRow(taxLabel, totals['incomeTax']!, color: Colors.red.shade800),
@@ -1182,27 +1229,72 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   // ===========================================================================
-  // 12. STATEMENT OF FINANCIAL POSITION (3 EQUITY TYPES + DIVIDEND)
+  // 13. RETAINED EARNINGS STATEMENT (MATCHES PRINT/PDF 100%)
+  // ===========================================================================
+  Widget _buildRetainedEarningsStatementView() {
+    final inc = _computeIncomeStatementTotals();
+    final netIncome = inc['netIncome']!;
+    final reRows = trialBalanceRows.where((r) => r['type'] == 'Equity-Retained Earnings').toList();
+    final divRows = trialBalanceRows.where((r) => r['type'] == 'Dividend' || r['type'] == 'Drawings').toList();
+
+    final begRetained = reRows.fold(0.0, (s, r) => s + _netAccountBalance(r));
+    final lessDividends = divRows.fold(0.0, (s, r) => s + _netAccountBalance(r));
+    final endRetained = begRetained + netIncome - lessDividends;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ...reRows.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']} (Beginning)', _netAccountBalance(r))),
+        if (reRows.isEmpty) _buildSummaryRow('Beginning Retained Earnings', begRetained),
+        _buildSummaryRow('Add: Net Profit / (Loss) After Tax for the Period', netIncome),
+        ...divRows.map((r) => _buildSummaryRow('Less: ${r['account_id']} - ${r['account_name']}', _netAccountBalance(r), inBrackets: true)),
+        const SizedBox(height: 8),
+        _buildSummaryRow('Ending Retained Earnings', endRetained, bold: true, color: const Color(0xFF17365D)),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // 14. STATEMENT OF FINANCIAL POSITION (CAPITAL + BRACKETED CONTRA ASSETS)
   // ===========================================================================
   Map<String, double> _computeSfpTotals(double netIncome, double taxPayable) {
-    double calcDr(Map<String, dynamic> r) =>
-        ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
-        ((r['total_debit'] as num?)?.toDouble() ?? 0.0) -
-        ((r['total_credit'] as num?)?.toDouble() ?? 0.0);
-    double calcCr(Map<String, dynamic> r) =>
-        ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
-        ((r['total_credit'] as num?)?.toDouble() ?? 0.0) -
-        ((r['total_debit'] as num?)?.toDouble() ?? 0.0);
+    double nonCurrAssets = 0.0;
+    for (final r in trialBalanceRows) {
+      final t = r['type']?.toString() ?? '';
+      if (t == 'Fixed Assets' || t == 'Other Assets') {
+        nonCurrAssets += _netAccountBalance(r);
+      } else if (t == 'Accumulated Depreciation') {
+        nonCurrAssets -= _netAccountBalance(r);
+      }
+    }
 
-    final nonCurrAssets = trialBalanceRows.where((r) => r['type'] == 'Non-Current Asset').fold(0.0, (s, r) => s + calcDr(r));
-    final currAssets = trialBalanceRows.where((r) => r['type'] == 'Current Asset').fold(0.0, (s, r) => s + calcDr(r));
-    final baseCap = trialBalanceRows.where((r) => (r['type']?.toString() ?? '').startsWith('Equity')).fold(0.0, (s, r) => s + calcCr(r));
+    double currAssets = 0.0;
+    for (final r in trialBalanceRows) {
+      final t = r['type']?.toString() ?? '';
+      if (t == 'Other Current Assets' || t == 'Inventory' || t == 'Accounts Receivable' || t == 'Cash') {
+        if (_isContraAccount(r)) {
+          currAssets -= _netAccountBalance(r);
+        } else {
+          currAssets += _netAccountBalance(r);
+        }
+      }
+    }
+
+    final baseCap = trialBalanceRows
+        .where((r) => (r['type']?.toString() ?? '').startsWith('Equity'))
+                .fold(0.0, (s, r) => s + _netAccountBalance(r));
     final drawingsAndDiv = trialBalanceRows
         .where((r) => r['type'] == 'Drawings' || r['type'] == 'Dividend')
-        .fold(0.0, (s, r) => s + calcDr(r));
+        .fold(0.0, (s, r) => s + _netAccountBalance(r));
     final totalCap = baseCap + netIncome - drawingsAndDiv;
-    final nonCurrLiab = trialBalanceRows.where((r) => r['type'] == 'Non-Current Liability').fold(0.0, (s, r) => s + calcCr(r));
-    final currLiab = trialBalanceRows.where((r) => r['type'] == 'Current Liability').fold(0.0, (s, r) => s + calcCr(r)) + taxPayable;
+
+    final nonCurrLiab = trialBalanceRows
+        .where((r) => r['type'] == 'Long Term Liabilities')
+        .fold(0.0, (s, r) => s + _netAccountBalance(r));
+    final currLiab = trialBalanceRows
+            .where((r) => r['type'] == 'Accounts Payable' || r['type'] == 'Other Current Liabilities')
+            .fold(0.0, (s, r) => s + _netAccountBalance(r)) +
+        taxPayable;
     final totalLiab = nonCurrLiab + currLiab;
 
     return {
@@ -1223,51 +1315,70 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final taxPayable = inc['incomeTax']!;
     final sfp = _computeSfpTotals(netIncome, taxPayable);
 
-    double calcDr(Map<String, dynamic> r) =>
-        ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
-        ((r['total_debit'] as num?)?.toDouble() ?? 0.0) -
-        ((r['total_credit'] as num?)?.toDouble() ?? 0.0);
-    double calcCr(Map<String, dynamic> r) =>
-        ((r['opening_balance'] as num?)?.toDouble() ?? 0.0) +
-        ((r['total_credit'] as num?)?.toDouble() ?? 0.0) -
-               ((r['total_debit'] as num?)?.toDouble() ?? 0.0);
-
-    final nonCurrAssets = trialBalanceRows.where((r) => r['type'] == 'Non-Current Asset').toList();
-    final currAssets = trialBalanceRows.where((r) => r['type'] == 'Current Asset').toList();
-    final equityRows = trialBalanceRows.where((r) => (r['type']?.toString() ?? '').startsWith('Equity')).toList();
+    final nonCurrRows = trialBalanceRows
+        .where((r) => r['type'] == 'Fixed Assets' || r['type'] == 'Accumulated Depreciation' || r['type'] == 'Other Assets')
+        .toList();
+    final currRows = trialBalanceRows
+        .where((r) =>
+            r['type'] == 'Other Current Assets' ||
+            r['type'] == 'Inventory' ||
+            r['type'] == 'Accounts Receivable' ||
+            r['type'] == 'Cash')
+        .toList();
+    final capitalRows = trialBalanceRows.where((r) => (r['type']?.toString() ?? '').startsWith('Equity')).toList();
     final drawingsRows = trialBalanceRows.where((r) => r['type'] == 'Drawings' || r['type'] == 'Dividend').toList();
-    final nonCurrLiab = trialBalanceRows.where((r) => r['type'] == 'Non-Current Liability').toList();
-    final currentLiab = trialBalanceRows.where((r) => r['type'] == 'Current Liability').toList();
+    final nonCurrLiab = trialBalanceRows.where((r) => r['type'] == 'Long Term Liabilities').toList();
+    final currentLiab = trialBalanceRows
+        .where((r) => r['type'] == 'Accounts Payable' || r['type'] == 'Other Current Liabilities')
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('Non-Current Assets', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
-        ...nonCurrAssets.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', calcDr(r))),
-        _buildSummaryRow('Total Non-Current Assets', sfp['nonCurrAssets']!, bold: true),
+        const Text('Non-Current Assets (Less Liquidity -> Higher Liquidity)',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
+        ...nonCurrRows.map((r) {
+          final isContra = r['type'] == 'Accumulated Depreciation' || _isContraAccount(r);
+          return _buildSummaryRow(
+            '${r['account_id']} - ${r['account_name']}',
+            _netAccountBalance(r),
+            inBrackets: isContra,
+            color: isContra ? Colors.red.shade800 : null,
+          );
+        }),
+        _buildSummaryRow('Total Non-Current Assets (Net Book Value)', sfp['nonCurrAssets']!, bold: true),
         const SizedBox(height: 12),
 
-        const Text('Current Assets', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
-        ...currAssets.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', calcDr(r))),
+        const Text('Current Assets (Less Liquidity -> Higher Liquidity)',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
+        ...currRows.map((r) {
+          final isContra = _isContraAccount(r);
+          return _buildSummaryRow(
+            '${r['account_id']} - ${r['account_name']}',
+            _netAccountBalance(r),
+            inBrackets: isContra,
+            color: isContra ? Colors.red.shade800 : null,
+          );
+        }),
         _buildSummaryRow('Total Current Assets', sfp['currAssets']!, bold: true),
         const SizedBox(height: 8),
         _buildSummaryRow('Total Assets', sfp['totalAssets']!, bold: true, color: const Color(0xFF17365D)),
         const SizedBox(height: 20),
 
-        const Text('Capital & Equity', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
-        ...equityRows.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', calcCr(r))),
+        const Text('Capital', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
+        ...capitalRows.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', _netAccountBalance(r))),
         _buildSummaryRow('Net Profit / (Loss) for the Period', netIncome),
-        ...drawingsRows.map((r) => _buildSummaryRow('Less: ${r['account_name']}', -calcDr(r))),
-        _buildSummaryRow('Total Capital & Equity', sfp['totalCapital']!, bold: true),
+        ...drawingsRows.map((r) => _buildSummaryRow('Less: ${r['account_id']} - ${r['account_name']}', _netAccountBalance(r), inBrackets: true)),
+        _buildSummaryRow('Total Capital', sfp['totalCapital']!, bold: true),
         const SizedBox(height: 12),
 
         const Text('Non-Current Liabilities', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
-        ...nonCurrLiab.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', calcCr(r))),
+        ...nonCurrLiab.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', _netAccountBalance(r))),
         _buildSummaryRow('Total Non-Current Liabilities', sfp['nonCurrLiab']!, bold: true),
         const SizedBox(height: 12),
 
         const Text('Current Liabilities', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF17365D))),
-        ...currentLiab.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', calcCr(r))),
+        ...currentLiab.map((r) => _buildSummaryRow('${r['account_id']} - ${r['account_name']}', _netAccountBalance(r))),
         if (taxPayable > 0) _buildSummaryRow('Business Income Tax Payable ($taxCategory)', taxPayable),
         _buildSummaryRow('Total Current Liabilities', sfp['currLiab']!, bold: true),
         const SizedBox(height: 8),
@@ -1278,58 +1389,129 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
     // ===========================================================================
-  // 13. STATEMENT OF CASH FLOWS
+  // 15. STATEMENT OF CASH FLOWS (ALL ACCOUNTS BREAKDOWN + FULL PDF)
   // ===========================================================================
-  Widget _buildCashFlowStatementView() {
+  Map<String, dynamic> _computeCashFlowData() {
     final inc = _computeIncomeStatementTotals();
     final netIncome = inc['netIncome']!;
 
-    double depAddBack = 0.0;
-    double investingCash = 0.0;
-    double financingCash = 0.0;
+    final operatingItems = <Map<String, dynamic>>[];
+    final investingItems = <Map<String, dynamic>>[];
+    final financingItems = <Map<String, dynamic>>[];
 
-    for (final j in journalRows) {
-      final src = j['source_type']?.toString() ?? '';
-      final dr = (j['debit'] as num?)?.toDouble() ?? 0.0;
-      final cr = (j['credit'] as num?)?.toDouble() ?? 0.0;
-      final desc = (j['description']?.toString() ?? '').toLowerCase();
+    double operatingAdj = 0.0;
+    double investingTotal = 0.0;
+    double financingTotal = 0.0;
 
-      if (src == 'Depreciation' || desc.contains('depreciation')) {
-        depAddBack += dr;
-      } else if (src == 'FixedAsset' || desc.contains('asset purchase')) {
-        investingCash -= dr;
-      } else if (src == 'Capital' || src == 'Loan' || desc.contains('capital') || desc.contains('loan')) {
-        financingCash += (cr - dr);
+    for (final r in trialBalanceRows) {
+      final type = r['type']?.toString() ?? '';
+      final name = '${r['account_id']} - ${r['account_name']}';
+      final dr = (r['total_debit'] as num?)?.toDouble() ?? 0.0;
+      final cr = (r['total_credit'] as num?)?.toDouble() ?? 0.0;
+      final change = dr - cr;
+
+      if (type == 'Accumulated Depreciation') {
+        final addBack = cr - dr;
+        if (addBack.abs() > 0) {
+          operatingItems.add({'label': 'Add: $name', 'amount': addBack});
+          operatingAdj += addBack;
+        }
+      } else if (type == 'Accounts Receivable' || type == 'Inventory' || type == 'Other Current Assets') {
+        final effect = -change;
+        if (effect.abs() > 0) {
+          operatingItems.add({'label': 'Change in $name', 'amount': effect});
+          operatingAdj += effect;
+        }
+      } else if (type == 'Accounts Payable' || type == 'Other Current Liabilities') {
+        final effect = cr - dr;
+        if (effect.abs() > 0) {
+          operatingItems.add({'label': 'Change in $name', 'amount': effect});
+          operatingAdj += effect;
+        }
+      } else if (type == 'Fixed Assets' || type == 'Other Assets') {
+        final effect = -change;
+        if (effect.abs() > 0) {
+          investingItems.add({'label': 'Purchase / Disposal of $name', 'amount': effect});
+          investingTotal += effect;
+        }
+      } else if (type == 'Long Term Liabilities' ||
+          type.startsWith('Equity') ||
+          type == 'Drawings' ||
+          type == 'Dividend') {
+        if (type == 'Equity-Retained Earnings' || type == 'Equity-gets closed') continue;
+        final effect = cr - dr;
+        if (effect.abs() > 0) {
+          financingItems.add({'label': 'Financing Activity: $name', 'amount': effect});
+          financingTotal += effect;
+        }
       }
     }
 
-    final operatingCash = netIncome + depAddBack;
-    final netChange = operatingCash + investingCash + financingCash;
+    double beginningCash = 0.0;
+    double endingCash = 0.0;
+    for (final r in trialBalanceRows.where((r) => r['type'] == 'Cash')) {
+      final open = (r['opening_balance'] as num?)?.toDouble() ?? 0.0;
+      beginningCash += open;
+      endingCash += _netAccountBalance(r);
+    }
+
+    final operatingCash = netIncome + operatingAdj;
+    final netCashChange = operatingCash + investingTotal + financingTotal;
+
+    return {
+      'netIncome': netIncome,
+      'operatingItems': operatingItems,
+      'operatingCash': operatingCash,
+      'investingItems': investingItems,
+      'investingTotal': investingTotal,
+      'financingItems': financingItems,
+      'financingTotal': financingTotal,
+      'netCashChange': netCashChange,
+      'beginningCash': beginningCash,
+      'endingCash': endingCash,
+    };
+  }
+
+  Widget _buildCashFlowStatementView() {
+    final cf = _computeCashFlowData();
+    final opItems = cf['operatingItems'] as List<Map<String, dynamic>>;
+    final invItems = cf['investingItems'] as List<Map<String, dynamic>>;
+    final finItems = cf['financingItems'] as List<Map<String, dynamic>>;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('OPERATING ACTIVITIES', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        _buildSummaryRow('Net Profit / (Loss) After Tax', netIncome),
-        _buildSummaryRow('Add: Depreciation Expense', depAddBack),
-        _buildSummaryRow('Net Cash Provided by Operating Activities', operatingCash, bold: true),
+        const Text('CASH FLOWS FROM OPERATING ACTIVITIES', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+        _buildSummaryRow('Net Profit / (Loss) After Tax', cf['netIncome'] as double),
+        ...opItems.map((it) => _buildSummaryRow(it['label'].toString(), it['amount'] as double)),
+        _buildSummaryRow('Net Cash Provided by Operating Activities', cf['operatingCash'] as double, bold: true),
         const SizedBox(height: 12),
-        const Text('INVESTING ACTIVITIES', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        _buildSummaryRow('Acquisition of Fixed Assets', investingCash),
-        _buildSummaryRow('Net Cash Used in Investing Activities', investingCash, bold: true),
+
+        const Text('CASH FLOWS FROM INVESTING ACTIVITIES', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+        if (invItems.isEmpty) _buildSummaryRow('No Investing Cash Flows in Period', 0.0),
+        ...invItems.map((it) => _buildSummaryRow(it['label'].toString(), it['amount'] as double)),
+        _buildSummaryRow('Net Cash Used in Investing Activities', cf['investingTotal'] as double, bold: true),
         const SizedBox(height: 12),
-        const Text('FINANCING ACTIVITIES', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
-        _buildSummaryRow('Capital Contributions & Long-Term Loans', financingCash),
-        _buildSummaryRow('Net Cash Provided by Financing Activities', financingCash, bold: true),
+
+        const Text('CASH FLOWS FROM FINANCING ACTIVITIES', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D))),
+        if (finItems.isEmpty) _buildSummaryRow('No Financing Cash Flows in Period', 0.0),
+        ...finItems.map((it) => _buildSummaryRow(it['label'].toString(), it['amount'] as double)),
+        _buildSummaryRow('Net Cash Provided by Financing Activities', cf['financingTotal'] as double, bold: true),
         const SizedBox(height: 12),
-        _buildSummaryRow('NET INCREASE / (DECREASE) IN CASH', netChange, bold: true, color: const Color(0xFF17365D)),
+
+        _buildSummaryRow('Net Increase / (Decrease) in Cash & Cash Equivalents', cf['netCashChange'] as double, bold: true),
+        _buildSummaryRow('Cash & Cash Equivalents at Beginning of Period', cf['beginningCash'] as double),
+        _buildSummaryRow('Cash & Cash Equivalents at End of Period', cf['endingCash'] as double, bold: true, color: const Color(0xFF17365D)),
       ],
     );
   }
 
   // ===========================================================================
-  // 14. BANK RECONCILIATION REPORT + DIRECT ADJUSTING JOURNAL ENTRY
+  // 16. BANK RECONCILIATION REPORT + 5-COLUMN AUTO-EXPANDING ADJUSTING ENTRY
   // ===========================================================================
+  double get _adjTotalDr => adjJournalGrid.fold(0.0, (s, r) => s + (double.tryParse(r.drCtrl.text) ?? 0.0));
+  double get _adjTotalCr => adjJournalGrid.fold(0.0, (s, r) => s + (double.tryParse(r.crCtrl.text) ?? 0.0));
+
   Widget _buildBankReconciliationReportView() {
     final latest = bankReconRows.isNotEmpty ? bankReconRows.first : null;
     final stmtBal = (latest?['statement_balance'] as num?)?.toDouble() ?? 0.0;
@@ -1346,13 +1528,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final cErr = (latest?['company_error_adjust'] as num?)?.toDouble() ?? 0.0;
     final adjBook = (latest?['adjusted_book_balance'] as num?)?.toDouble() ?? 0.0;
 
+    final balanced = _adjTotalDr > 0 && (_adjTotalDr - _adjTotalCr).abs() < 0.01;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (latest == null)
           const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('No Bank Reconciliation saved for this period yet. You can record adjusting entries below.'),
+            padding: EdgeInsets.all(12),
+            child: Text('No Bank Reconciliation saved for this period yet. You can record 5-column adjusting entries below.'),
           )
         else ...[
           Text('Bank Account: ${latest['bank_account_id']} - ${latest['bank_name'] ?? ''} (Statement Date: ${latest['statement_date']})',
@@ -1377,123 +1561,216 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ],
         const Divider(height: 28, thickness: 1.5),
         const Text(
-          'Record Bank Reconciliation Adjusting Journal Entry',
+          'Adjusting Journal Entry (5-Column Auto-Expanding Table)',
           style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
         ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: adjDateCtrl,
-                readOnly: true,
-                onTap: () => _pickCalendarDate(adjDateCtrl),
-                decoration: const InputDecoration(
-                  labelText: 'Adjustment Date',
-                  border: OutlineInputBorder(),
-                  suffixIcon: Icon(Icons.calendar_month),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: adjAmountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Amount (ETB)', border: OutlineInputBorder()),
-              ),
-            ),
-          ],
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: DataTable(
+            headingRowColor: WidgetStateProperty.all(const Color(0xFFE9EEF5)),
+            columnSpacing: 10,
+            columns: const [
+              DataColumn(label: Text('Date')),
+              DataColumn(label: Text('Acc ID')),
+              DataColumn(label: Text('Account')),
+              DataColumn(label: Text('Dr Balance'), numeric: true),
+              DataColumn(label: Text('Cr Balance'), numeric: true),
+            ],
+            rows: List.generate(adjJournalGrid.length, (idx) {
+              final row = adjJournalGrid[idx];
+              return DataRow(
+                cells: [
+                                    DataCell(
+                    SizedBox(
+                      width: 120,
+                      child: TextField(
+                        controller: row.dateCtrl,
+                        readOnly: true,
+                        onTap: () => _pickCalendarDate(row.dateCtrl, reloadAfter: false),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                          suffixIcon: Icon(Icons.calendar_month, size: 15),
+                        ),
+                      ),
+                    ),
+                  ),
+                  DataCell(
+                    SizedBox(
+                      width: 105,
+                      child: DropdownButtonFormField<String>(
+                        value: chartAccounts.any((a) => a['account_id'].toString() == row.accountId) ? row.accountId : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                        hint: const Text('ID', style: TextStyle(fontSize: 12)),
+                        items: chartAccounts.map((a) {
+                          final id = a['account_id'].toString();
+                          return DropdownMenuItem<String>(value: id, child: Text(id, style: const TextStyle(fontSize: 12)));
+                        }).toList(),
+                        onChanged: (val) {
+                          if (val == null) return;
+                          final m = chartAccounts.firstWhere((a) => a['account_id'].toString() == val);
+                          setState(() {
+                            row.accountId = val;
+                            row.accountName = m['account_name'].toString();
+                            if (idx == adjJournalGrid.length - 1) {
+                              adjJournalGrid.add(_ReportAdjJournalRow(defaultDate: row.dateCtrl.text));
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                  DataCell(
+                    SizedBox(
+                      width: 195,
+                      child: DropdownButtonFormField<String>(
+                        value: chartAccounts.any((a) => a['account_id'].toString() == row.accountId) ? row.accountId : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                        hint: const Text('Account', style: TextStyle(fontSize: 12)),
+                        items: chartAccounts.map((a) {
+                          final id = a['account_id'].toString();
+                          return DropdownMenuItem<String>(
+                            value: id,
+                            child: Text(a['account_name'].toString(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                          );
+                        }).toList(),
+                        onChanged: (val) {
+                          if (val == null) return;
+                          final m = chartAccounts.firstWhere((a) => a['account_id'].toString() == val);
+                          setState(() {
+                            row.accountId = val;
+                            row.accountName = m['account_name'].toString();
+                            if (idx == adjJournalGrid.length - 1) {
+                              adjJournalGrid.add(_ReportAdjJournalRow(defaultDate: row.dateCtrl.text));
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                  DataCell(
+                    SizedBox(
+                      width: 105,
+                      child: TextField(
+                        controller: row.drCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) => setState(() {
+                          if (idx == adjJournalGrid.length - 1) {
+                            adjJournalGrid.add(_ReportAdjJournalRow(defaultDate: row.dateCtrl.text));
+                          }
+                        }),
+                        decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: '0.00'),
+                      ),
+                    ),
+                  ),
+                  DataCell(
+                    SizedBox(
+                      width: 105,
+                      child: TextField(
+                        controller: row.crCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) => setState(() {
+                          if (idx == adjJournalGrid.length - 1) {
+                            adjJournalGrid.add(_ReportAdjJournalRow(defaultDate: row.dateCtrl.text));
+                          }
+                        }),
+                        decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: '0.00'),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }),
+          ),
         ),
         const SizedBox(height: 8),
         Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                value: chartAccounts.any((a) => a['account_id'].toString() == adjDebitAccId) ? adjDebitAccId : null,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Debit Account ID', border: OutlineInputBorder()),
-                items: chartAccounts.map((a) {
-                  final id = a['account_id'].toString();
-                  return DropdownMenuItem<String>(value: id, child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis));
-                }).toList(),
-                onChanged: (v) => setState(() => adjDebitAccId = v),
-              ),
+            OutlinedButton.icon(
+              onPressed: () => setState(() {
+                adjJournalGrid.add(_ReportAdjJournalRow(defaultDate: DateFormat('yyyy-MM-dd').format(DateTime.now())));
+              }),
+              icon: const Icon(Icons.add),
+              label: const Text('Add Row (Enter)'),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                value: chartAccounts.any((a) => a['account_id'].toString() == adjCreditAccId) ? adjCreditAccId : null,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Credit Account ID', border: OutlineInputBorder()),
-                items: chartAccounts.map((a) {
-                  final id = a['account_id'].toString();
-                  return DropdownMenuItem<String>(value: id, child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis));
-                }).toList(),
-                onChanged: (v) => setState(() => adjCreditAccId = v),
-              ),
+            Text(
+              'Dr: ${fmt.format(_adjTotalDr)} | Cr: ${fmt.format(_adjTotalCr)}',
+              style: TextStyle(fontWeight: FontWeight.bold, color: balanced ? Colors.green.shade800 : Colors.red.shade800),
             ),
           ],
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: adjDescCtrl,
-          decoration: const InputDecoration(labelText: 'Adjusting Entry Description', border: OutlineInputBorder()),
         ),
         const SizedBox(height: 10),
         ElevatedButton.icon(
           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF17365D), foregroundColor: Colors.white),
-          onPressed: _postBankAdjustingJournal,
+          onPressed: !balanced ? null : _postReportAdjustingJournal,
           icon: const Icon(Icons.check),
-          label: const Text('POST ADJUSTING JOURNAL ENTRY'),
+          label: const Text('POST ADJUSTING JOURNAL ENTRY TO GENERAL LEDGER'),
         ),
       ],
     );
   }
 
-  Future<void> _postBankAdjustingJournal() async {
-    final amt = double.tryParse(adjAmountCtrl.text) ?? 0.0;
-    if (amt <= 0 || (adjDebitAccId ?? '').isEmpty || (adjCreditAccId ?? '').isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select Debit Account, Credit Account and valid Amount.')),
+  Future<void> _postReportAdjustingJournal() async {
+    final ref = 'ADJ-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    for (final line in adjJournalGrid) {
+      final dr = double.tryParse(line.drCtrl.text) ?? 0.0;
+      final cr = double.tryParse(line.crCtrl.text) ?? 0.0;
+      if ((line.accountId ?? '').isEmpty || (dr <= 0 && cr <= 0)) continue;
+      await dbHelper.postJournalLine(
+        date: line.dateCtrl.text.trim(),
+        referenceNo: ref,
+        accountId: line.accountId!,
+        accountName: line.accountName,
+        description: 'Bank Reconciliation Adjusting Entry',
+        debit: dr,
+        credit: cr,
+        sourceType: 'AdjustingEntry',
       );
-      return;
     }
-    final drMeta = chartAccounts.firstWhere((a) => a['account_id'].toString() == adjDebitAccId);
-    final crMeta = chartAccounts.firstWhere((a) => a['account_id'].toString() == adjCreditAccId);
 
-    await dbHelper.postJournalLine(
-      date: adjDateCtrl.text.trim(),
-      accountId: adjDebitAccId!,
-      accountName: drMeta['account_name'].toString(),
-      description: adjDescCtrl.text.trim(),
-      debit: amt,
-      sourceType: 'BankAdjustment',
-    );
-    await dbHelper.postJournalLine(
-      date: adjDateCtrl.text.trim(),
-      accountId: adjCreditAccId!,
-      accountName: crMeta['account_name'].toString(),
-      description: adjDescCtrl.text.trim(),
-            credit: amt,
-      sourceType: 'BankAdjustment',
-    );
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    for (final l in adjJournalGrid) {
+      l.dispose();
+    }
+    adjJournalGrid.clear();
+    adjJournalGrid.add(_ReportAdjJournalRow(defaultDate: today));
+    adjJournalGrid.add(_ReportAdjJournalRow(defaultDate: today));
 
-    adjAmountCtrl.text = '0';
     await _loadAllReportData();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Bank Adjusting Journal Entry Posted!')),
+      const SnackBar(content: Text('Adjusting Journal Entry Posted to General Ledger!')),
     );
   }
 
   // ===========================================================================
-  // 100% UNIFIED SCREEN-TO-PDF PRINT & EXPORT FOR ALL 14 REPORTS
+  // 100% UNIFIED FULL-DATA SCREEN-TO-PDF PRINT & EXPORT FOR ALL 16 REPORTS
   // ===========================================================================
   Future<void> _printOrExportCurrentReportPdf({required bool isExport}) async {
     final pdf = pw.Document();
     final tableSpec = _buildUnifiedPdfDataForCurrentReport();
-    final isLandscape = selectedReport == 'Payroll Registration Sheet';
+    final isLandscape = selectedReport == 'Payroll Registration Sheet' || selectedReport == 'General Ledger Report';
+    final isAuditReport = selectedReport.contains('Audit Report');
+
+    final adjRowsForPdf = <List<String>>[];
+    for (final r in adjJournalGrid) {
+      final dr = double.tryParse(r.drCtrl.text) ?? 0.0;
+      final cr = double.tryParse(r.crCtrl.text) ?? 0.0;
+      if ((r.accountId ?? '').isEmpty && dr == 0 && cr == 0) continue;
+      adjRowsForPdf.add([
+        r.dateCtrl.text.trim(),
+        r.accountId ?? '',
+        r.accountName,
+        dr > 0 ? fmt.format(dr) : '-',
+        cr > 0 ? fmt.format(cr) : '-',
+      ]);
+    }
 
     pdf.addPage(
       pw.MultiPage(
@@ -1518,9 +1795,32 @@ class _ReportsScreenState extends State<ReportsScreen> {
             data: tableSpec['rows'] as List<List<String>>,
             headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: isLandscape ? 6.5 : 8.5, color: PdfColors.white),
             headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF17365D)),
-            cellStyle: pw.TextStyle(fontSize: isLandscape ? 6.5 : 8.5),
+                        cellStyle: pw.TextStyle(fontSize: isLandscape ? 6.5 : 8.5),
             border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
           ),
+          if (selectedReport == 'Bank Reconciliation Report' && adjRowsForPdf.isNotEmpty) ...[
+            pw.SizedBox(height: 12),
+            pw.Text('Adjusting Journal Entry', style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 4),
+            pw.TableHelper.fromTextArray(
+              headers: ['Date', 'Acc ID', 'Account', 'Dr Balance', 'Cr Balance'],
+              data: adjRowsForPdf,
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8, color: PdfColors.white),
+              headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF17365D)),
+              cellStyle: const pw.TextStyle(fontSize: 8),
+              border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+            ),
+          ],
+          if (isAuditReport) ...[
+            pw.SizedBox(height: 14),
+            pw.Text('AUDIT OPINION / NARRATIVE DETAIL:', style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 4),
+            pw.Container(
+              padding: const pw.EdgeInsets.all(8),
+              decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey500, width: 0.5)),
+              child: pw.Text(auditNarrativeCtrl.text.trim(), style: const pw.TextStyle(fontSize: 9)),
+            ),
+          ],
           pw.SizedBox(height: 20),
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -1669,6 +1969,42 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ],
         };
 
+      case 'VAT Audit Report':
+        final salesDocs = sourceDocs.where((d) => d['doc_type'] == 'Sales Invoice').toList();
+        final purchDocs = sourceDocs.where((d) => d['doc_type'] == 'Purchase Bill').toList();
+        final missingFs = salesDocs.where((d) => (d['fs_no']?.toString().trim() ?? '').isEmpty).length;
+        final missingTin = purchDocs.where((d) => (d['party_tin']?.toString().trim() ?? '').isEmpty).length;
+        final outV = (vatData['output_vat'] as num?)?.toDouble() ?? 0.0;
+        final inV = (vatData['input_vat'] as num?)?.toDouble() ?? 0.0;
+        return {
+          'headers': ['VAT Audit Check Item', 'Audited Value'],
+          'rows': [
+            ['Audited Sales Invoices Count', '${salesDocs.length}'],
+            ['Audited Purchase Bills Count', '${purchDocs.length}'],
+            ['Sales Invoices Missing EFD / FS Number', '$missingFs'],
+            ['Purchase Bills Missing Supplier TIN', '$missingTin'],
+            ['Audited Output VAT (15%)', fmt.format(outV)],
+            ['Audited Input VAT (15%)', fmt.format(inV)],
+            ['Audited Net VAT Payable / (Credit)', fmt.format(outV - inV)],
+          ],
+        };
+           case 'WHT Audit Report':
+        final whtDocs = sourceDocs.where((d) => ((d['wht_amount'] as num?)?.toDouble() ?? 0.0) > 0).toList();
+        final missingTin = whtDocs.where((d) => (d['party_tin']?.toString().trim() ?? '').isEmpty).length;
+        final wht3 = (whtData['wht_3_pct'] as num?)?.toDouble() ?? 0.0;
+        final wht30 = (whtData['wht_30_pct'] as num?)?.toDouble() ?? 0.0;
+        final totalWht = (whtData['total_wht_payable'] as num?)?.toDouble() ?? 0.0;
+        return {
+          'headers': ['WHT Audit Check Item', 'Audited Value'],
+          'rows': [
+            ['Audited WHT Vouchers Count', '${whtDocs.length}'],
+            ['WHT Transactions Missing Supplier TIN', '$missingTin'],
+            ['Audited 3% Withholding Tax', fmt.format(wht3)],
+            ['Audited 30% Withholding Tax', fmt.format(wht30)],
+            ['Total Audited WHT Payable', fmt.format(totalWht)],
+          ],
+        };
+
       case 'Payroll Registration Sheet':
         double sBasic = 0, sOte = 0, sTaxA = 0, sNonTaxA = 0, sOthNonTaxA = 0, sBonus = 0;
         double sGross = 0, sTaxable = 0, sEit = 0, sPc7 = 0, sOthDed = 0, sTotDed = 0, sNet = 0;
@@ -1677,7 +2013,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           final basic = (p['basic_salary'] as num?)?.toDouble() ?? 0.0;
           final ote = (p['overtime'] as num?)?.toDouble() ?? 0.0;
           final taxA = (p['taxable_allowance'] as num?)?.toDouble() ?? 0.0;
-                    final nonTaxA = (p['non_taxable_allowance'] as num?)?.toDouble() ?? 0.0;
+          final nonTaxA = (p['non_taxable_allowance'] as num?)?.toDouble() ?? 0.0;
           final othNonTaxA = (p['other_non_taxable_allowance'] as num?)?.toDouble() ?? 0.0;
           final bonus = (p['bonus'] as num?)?.toDouble() ?? 0.0;
           final gross = (p['gross_pay'] as num?)?.toDouble() ?? 0.0;
@@ -1759,90 +2095,184 @@ class _ReportsScreenState extends State<ReportsScreen> {
         };
 
       case 'General Ledger Report':
-        final filtered = selectedLedgerAccountId == 'ALL'
-            ? journalRows
-            : journalRows.where((j) => j['account_id']?.toString() == selectedLedgerAccountId).toList();
+        final targetAccounts = selectedLedgerAccountId == 'ALL'
+            ? chartAccounts
+            : chartAccounts.where((a) => a['account_id']?.toString() == selectedLedgerAccountId).toList();
+        final rows = <List<String>>[];
+        for (final meta in targetAccounts) {
+          final accId = meta['account_id']?.toString() ?? '';
+          final accName = meta['account_name']?.toString() ?? '';
+          final isDrNormal = _isDebitNormalAccount(meta);
+          final normalLabel = isDrNormal ? 'Debit' : 'Credit';
+          final beg = (meta['balance'] as num?)?.toDouble() ?? 0.0;
+          final entries = journalRows.where((j) => j['account_id']?.toString() == accId).toList();
+          if (entries.isEmpty && beg == 0 && selectedLedgerAccountId == 'ALL') continue;
+
+          double tDr = 0.0, tCr = 0.0;
+          for (final e in entries) {
+            final dr = (e['debit'] as num?)?.toDouble() ?? 0.0;
+            final cr = (e['credit'] as num?)?.toDouble() ?? 0.0;
+            tDr += dr;
+            tCr += cr;
+            rows.add([
+              e['date']?.toString() ?? '',
+              e['reference_no']?.toString() ?? '-',
+              accId,
+              accName,
+              e['description']?.toString() ?? '',
+              dr > 0 ? fmt.format(dr) : '-',
+              cr > 0 ? fmt.format(cr) : '-',
+              normalLabel,
+            ]);
+          }
+          final change = isDrNormal ? (tDr - tCr) : (tCr - tDr);
+          final end = beg + change;
+          rows.add([
+            '',
+            'SUMMARY',
+            accId,
+            'Beg: ${fmt.format(beg)}',
+            'Change: ${fmt.format(change)}',
+            fmt.format(tDr),
+            fmt.format(tCr),
+            'End: ${fmt.format(end)}',
+          ]);
+        }
         return {
-          'headers': ['Date', 'Account ID', 'Account Name', 'Description', 'Debit', 'Credit'],
-          'rows': filtered.map((e) => [
-                e['date']?.toString() ?? '',
-                e['account_id']?.toString() ?? '',
-                e['account_name']?.toString() ?? '',
-                e['description']?.toString() ?? '',
-                fmt.format((e['debit'] as num?)?.toDouble() ?? 0.0),
-                fmt.format((e['credit'] as num?)?.toDouble() ?? 0.0),
-              ]).toList(),
+          'headers': ['Date', 'Ref No', 'Acc ID', 'Account', 'Description', 'Dr Balance', 'Cr Balance', 'Normal Bal'],
+          'rows': rows,
         };
 
       case 'Trial Balance':
         double sumDr = 0, sumCr = 0;
         final rows = <List<String>>[];
         for (final r in trialBalanceRows) {
-          final type = r['type']?.toString() ?? '';
-          final open = (r['opening_balance'] as num?)?.toDouble() ?? 0.0;
-          final dr = (r['total_debit'] as num?)?.toDouble() ?? 0.0;
-          final cr = (r['total_credit'] as num?)?.toDouble() ?? 0.0;
-          final isDr = type.contains('Asset') ||
-              type == 'Expense' ||
-              type == 'COGS' ||
-              type == 'Drawings' ||
-              type == 'Dividend';
-          final net = isDr ? (open + dr - cr) : (open + cr - dr);
-          final endDr = isDr ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
-          final endCr = !isDr ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
+          final isDrNormal = _isDebitNormalAccount(r);
+          final net = _netAccountBalance(r);
+          final endDr = isDrNormal ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
+          final endCr = !isDrNormal ? (net >= 0 ? net : 0.0) : (net < 0 ? net.abs() : 0.0);
           sumDr += endDr;
           sumCr += endCr;
           rows.add([
             r['account_id']?.toString() ?? '',
             r['account_name']?.toString() ?? '',
+            r['type']?.toString() ?? '',
             endDr > 0 ? fmt.format(endDr) : '-',
             endCr > 0 ? fmt.format(endCr) : '-',
           ]);
         }
-        rows.add(['', 'TOTAL TRIAL BALANCE', fmt.format(sumDr), fmt.format(sumCr)]);
-        return {'headers': ['Account ID', 'Account Name', 'Debit Balance', 'Credit Balance'], 'rows': rows};
+        rows.add(['', 'TOTAL TRIAL BALANCE', '', fmt.format(sumDr), fmt.format(sumCr)]);
+        return {'headers': ['Account ID', 'Account Name', 'Account Type', 'Debit Balance', 'Credit Balance'], 'rows': rows};
 
       case 'Comprehensive Income Statement':
         final inc = _computeIncomeStatementTotals();
-        return {
-          'headers': ['Account / Line', 'Amount (ETB)'],
-          'rows': [
-            ['Total Revenues', fmt.format(inc['revenue']!)],
-            ['Total Cost of Goods Sold (COGS)', fmt.format(inc['cogs']!)],
-            ['Gross Profit', fmt.format(inc['grossProfit']!)],
-            ['Operations & Administration Expenses', fmt.format(inc['operatingExp']!)],
-            ['Profit Before Tax', fmt.format(inc['profitBeforeTax']!)],
-            ['Business Income Tax ($taxCategory)', fmt.format(inc['incomeTax']!)],
-            ['Net Profit / (Loss) After Tax', fmt.format(inc['netIncome']!)],
-          ],
-        };
+        final rows = <List<String>>[];
+        rows.add(['REVENUES', '']);
+        for (final r in trialBalanceRows.where((r) => r['type'] == 'Income')) {
+          final isContra = _isContraAccount(r);
+          final amt = _netAccountBalance(r);
+          rows.add(['${r['account_id']} - ${r['account_name']}', isContra ? '(${fmt.format(amt.abs())})' : fmt.format(amt)]);
+        }
+        rows.add(['Net Sales Revenues', fmt.format(inc['netRevenue']!)]);
+        rows.add(['COST OF GOODS SOLD (COGS)', '']);
+        for (final r in trialBalanceRows.where((r) => r['type'] == 'Cost of Sales')) {
+          final isContra = _isContraAccount(r);
+          final amt = _netAccountBalance(r);
+          rows.add(['${r['account_id']} - ${r['account_name']}', isContra ? '(${fmt.format(amt.abs())})' : fmt.format(amt)]);
+        }
+        rows.add(['Net Cost of Goods Sold', fmt.format(inc['netCogs']!)]);
+        rows.add(['Gross Profit', fmt.format(inc['grossProfit']!)]);
+        rows.add(['OPERATING EXPENSES', '']);
+        for (final r in trialBalanceRows.where((r) => r['type'] == 'Expenses')) {
+          rows.add(['${r['account_id']} - ${r['account_name']}', fmt.format(_netAccountBalance(r))]);
+        }
+        rows.add(['Total Operating Expenses', fmt.format(inc['operatingExp']!)]);
+        rows.add(['Profit Before Tax', fmt.format(inc['profitBeforeTax']!)]);
+        rows.add(['Business Income Tax ($taxCategory)', fmt.format(inc['incomeTax']!)]);
+        rows.add(['Net Profit / (Loss) After Tax', fmt.format(inc['netIncome']!)]);
+        return {'headers': ['Account / Line Item', 'Amount (ETB)'], 'rows': rows};
+
+      case 'Retained Earnings Statement':
+        final inc = _computeIncomeStatementTotals();
+        final netIncome = inc['netIncome']!;
+        final reRows = trialBalanceRows.where((r) => r['type'] == 'Equity-Retained Earnings').toList();
+        final divRows = trialBalanceRows.where((r) => r['type'] == 'Dividend' || r['type'] == 'Drawings').toList();
+        final begRetained = reRows.fold(0.0, (s, r) => s + _netAccountBalance(r));
+        final lessDiv = divRows.fold(0.0, (s, r) => s + _netAccountBalance(r));
+        final endRetained = begRetained + netIncome - lessDiv;
+        final rows = <List<String>>[
+          ...reRows.map((r) => ['${r['account_id']} - ${r['account_name']} (Beginning)', fmt.format(_netAccountBalance(r))]),
+          if (reRows.isEmpty) ['Beginning Retained Earnings', fmt.format(begRetained)],
+          ['Add: Net Profit / (Loss) After Tax', fmt.format(netIncome)],
+          ...divRows.map((r) => ['Less: ${r['account_id']} - ${r['account_name']}', '(${fmt.format(_netAccountBalance(r).abs())})']),
+          ['Ending Retained Earnings', fmt.format(endRetained)],
+        ];
+        return {'headers': ['Retained Earnings Line Item', 'Amount (ETB)'], 'rows': rows};
 
       case 'Statement of Financial Position':
-        final inc = _computeIncomeStatementTotals();
+                final inc = _computeIncomeStatementTotals();
         final sfp = _computeSfpTotals(inc['netIncome']!, inc['incomeTax']!);
-        return {
-          'headers': ['Section / Account', 'Amount (ETB)'],
-          'rows': [
-            ['Total Non-Current Assets', fmt.format(sfp['nonCurrAssets']!)],
-            ['Total Current Assets', fmt.format(sfp['currAssets']!)],
-            ['Total Assets', fmt.format(sfp['totalAssets']!)],
-            ['Total Capital & Equity', fmt.format(sfp['totalCapital']!)],
-            ['Total Non-Current Liabilities', fmt.format(sfp['nonCurrLiab']!)],
-            ['Total Current Liabilities', fmt.format(sfp['currLiab']!)],
-            ['Total Liabilities', fmt.format(sfp['totalLiabilities']!)],
-            ['Total Capital & Liabilities', fmt.format(sfp['totalCapitalAndLiab']!)],
-          ],
-        };
+        final rows = <List<String>>[];
+        rows.add(['NON-CURRENT ASSETS', '']);
+        for (final r in trialBalanceRows.where((r) => r['type'] == 'Fixed Assets' || r['type'] == 'Accumulated Depreciation' || r['type'] == 'Other Assets')) {
+          final isContra = r['type'] == 'Accumulated Depreciation' || _isContraAccount(r);
+          final amt = _netAccountBalance(r);
+          rows.add(['${r['account_id']} - ${r['account_name']}', isContra ? '(${fmt.format(amt.abs())})' : fmt.format(amt)]);
+        }
+        rows.add(['Total Non-Current Assets (Net Book Value)', fmt.format(sfp['nonCurrAssets']!)]);
+        rows.add(['CURRENT ASSETS', '']);
+        for (final r in trialBalanceRows.where((r) => r['type'] == 'Other Current Assets' || r['type'] == 'Inventory' || r['type'] == 'Accounts Receivable' || r['type'] == 'Cash')) {
+          final isContra = _isContraAccount(r);
+          final amt = _netAccountBalance(r);
+          rows.add(['${r['account_id']} - ${r['account_name']}', isContra ? '(${fmt.format(amt.abs())})' : fmt.format(amt)]);
+        }
+        rows.add(['Total Current Assets', fmt.format(sfp['currAssets']!)]);
+        rows.add(['Total Assets', fmt.format(sfp['totalAssets']!)]);
+        rows.add(['CAPITAL', '']);
+        for (final r in trialBalanceRows.where((r) => (r['type']?.toString() ?? '').startsWith('Equity'))) {
+          rows.add(['${r['account_id']} - ${r['account_name']}', fmt.format(_netAccountBalance(r))]);
+        }
+        rows.add(['Net Profit / (Loss) for the Period', fmt.format(inc['netIncome']!)]);
+        for (final r in trialBalanceRows.where((r) => r['type'] == 'Drawings' || r['type'] == 'Dividend')) {
+          rows.add(['Less: ${r['account_id']} - ${r['account_name']}', '(${fmt.format(_netAccountBalance(r).abs())})']);
+        }
+        rows.add(['Total Capital', fmt.format(sfp['totalCapital']!)]);
+        rows.add(['NON-CURRENT LIABILITIES', '']);
+        for (final r in trialBalanceRows.where((r) => r['type'] == 'Long Term Liabilities')) {
+          rows.add(['${r['account_id']} - ${r['account_name']}', fmt.format(_netAccountBalance(r))]);
+        }
+        rows.add(['Total Non-Current Liabilities', fmt.format(sfp['nonCurrLiab']!)]);
+        rows.add(['CURRENT LIABILITIES', '']);
+        for (final r in trialBalanceRows.where((r) => r['type'] == 'Accounts Payable' || r['type'] == 'Other Current Liabilities')) {
+          rows.add(['${r['account_id']} - ${r['account_name']}', fmt.format(_netAccountBalance(r))]);
+        }
+        if (inc['incomeTax']! > 0) rows.add(['Business Income Tax Payable ($taxCategory)', fmt.format(inc['incomeTax']!)]);
+        rows.add(['Total Current Liabilities', fmt.format(sfp['currLiab']!)]);
+        rows.add(['Total Liabilities', fmt.format(sfp['totalLiabilities']!)]);
+        rows.add(['Total Capital & Liabilities', fmt.format(sfp['totalCapitalAndLiab']!)]);
+        return {'headers': ['Account / Section', 'Amount (ETB)'], 'rows': rows};
 
       case 'Statement of Cash Flows':
-        final inc = _computeIncomeStatementTotals();
-        return {
-          'headers': ['Cash Flow Section', 'Amount (ETB)'],
-          'rows': [
-            ['Net Profit / (Loss) After Tax', fmt.format(inc['netIncome']!)],
-            ['Operating, Investing & Financing Summary', 'See On-Screen Breakdown'],
-          ],
-        };
+        final cf = _computeCashFlowData();
+        final opItems = cf['operatingItems'] as List<Map<String, dynamic>>;
+        final invItems = cf['investingItems'] as List<Map<String, dynamic>>;
+        final finItems = cf['financingItems'] as List<Map<String, dynamic>>;
+        final rows = <List<String>>[
+          ['OPERATING ACTIVITIES', ''],
+          ['Net Profit / (Loss) After Tax', fmt.format(cf['netIncome'] as double)],
+          ...opItems.map((it) => [it['label'].toString(), fmt.format(it['amount'] as double)]),
+          ['Net Cash Provided by Operating Activities', fmt.format(cf['operatingCash'] as double)],
+          ['INVESTING ACTIVITIES', ''],
+          ...invItems.map((it) => [it['label'].toString(), fmt.format(it['amount'] as double)]),
+          ['Net Cash Used in Investing Activities', fmt.format(cf['investingTotal'] as double)],
+          ['FINANCING ACTIVITIES', ''],
+          ...finItems.map((it) => [it['label'].toString(), fmt.format(it['amount'] as double)]),
+          ['Net Cash Provided by Financing Activities', fmt.format(cf['financingTotal'] as double)],
+          ['Net Increase / (Decrease) in Cash', fmt.format(cf['netCashChange'] as double)],
+          ['Cash at Beginning of Period', fmt.format(cf['beginningCash'] as double)],
+          ['Cash at End of Period', fmt.format(cf['endingCash'] as double)],
+        ];
+        return {'headers': ['Cash Flow Activity / Account', 'Amount (ETB)'], 'rows': rows};
 
       case 'Bank Reconciliation Report':
         final latest = bankReconRows.isNotEmpty ? bankReconRows.first : null;
@@ -1850,8 +2280,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
           'headers': ['Reconciliation Item', 'Amount (ETB)'],
           'rows': [
             ['Unadjusted Bank Statement Balance', fmt.format((latest?['statement_balance'] as num?)?.toDouble() ?? 0.0)],
+            ['Add: Deposits in Transit', fmt.format((latest?['deposits_in_transit'] as num?)?.toDouble() ?? 0.0)],
+            ['Less: Outstanding Checks', fmt.format((latest?['outstanding_checks'] as num?)?.toDouble() ?? 0.0)],
             ['Adjusted Bank Balance', fmt.format((latest?['adjusted_bank_balance'] as num?)?.toDouble() ?? 0.0)],
             ['Unadjusted Company Book Balance', fmt.format((latest?['book_balance'] as num?)?.toDouble() ?? 0.0)],
+            ['Add: Bank Interest Earned', fmt.format((latest?['interest_earned'] as num?)?.toDouble() ?? 0.0)],
+            ['Less: NSF & Bank Service Charge', fmt.format(((latest?['nsf_amount'] as num?)?.toDouble() ?? 0.0) + ((latest?['service_charge'] as num?)?.toDouble() ?? 0.0))],
             ['Adjusted Book Balance', fmt.format((latest?['adjusted_book_balance'] as num?)?.toDouble() ?? 0.0)],
           ],
         };
@@ -1862,13 +2296,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
         return {
           'headers': ['Audit Item', 'Audited Value (ETB)'],
           'rows': [
-            ['Total Revenues Audited', fmt.format(inc['revenue']!)],
-            ['Total COGS & Expenses Audited', fmt.format(inc['cogs']! + inc['operatingExp']!)],
+            ['Net Sales Revenues Audited', fmt.format(inc['netRevenue']!)],
+            ['Net COGS & Operating Expenses Audited', fmt.format(inc['netCogs']! + inc['operatingExp']!)],
+            ['Audited Profit Before Tax', fmt.format(inc['profitBeforeTax']!)],
+            ['Audited Income Tax ($taxCategory)', fmt.format(inc['incomeTax']!)],
             ['Audited Net Profit After Tax', fmt.format(inc['netIncome']!)],
-            ['Audited Total Assets', fmt.format(sfp['totalAssets']!)],
+            ['Audited Total Assets (Net Book Value)', fmt.format(sfp['totalAssets']!)],
             ['Audited Total Capital & Liabilities', fmt.format(sfp['totalCapitalAndLiab']!)],
           ],
         };
     }
   }
 }
+
