@@ -1277,31 +1277,44 @@ class _PeachtreeMainWorkspaceState extends State<PeachtreeMainWorkspace> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
               onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty) return;
-                final payload = {
-                  'name': nameCtrl.text.trim(),
-                  'tin': tinCtrl.text.trim(),
-                  'vat_number': vatCtrl.text.trim(),
-                  'entity_type': selectedEntity,
-                  'tax_category': selectedTaxCat,
-                  'address': addrCtrl.text.trim(),
-                  'phone': phoneCtrl.text.trim(),
-                  'fiscal_year': 'Hamle 1 - Sene 30',
-                };
-                if (isNewCompany) {
-                  await dbHelper.addNewCompanyProfile(payload);
-                } else {
-                  await dbHelper.saveCompanyProfile(payload);
+                if (nameCtrl.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('Please enter Legal Company / Organization Name first.')),
+                  );
+                  return;
                 }
-                if (ctx.mounted) Navigator.pop(ctx);
-                _refreshDashboard();
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Company Saved & Full +3 Spaced Chart of Accounts Loaded for $selectedEntity!')),
-                );
+                try {
+                  final payload = {
+                    'name': nameCtrl.text.trim(),
+                    'tin': tinCtrl.text.trim(),
+                    'vat_number': vatCtrl.text.trim(),
+                    'entity_type': selectedEntity,
+                    'tax_category': selectedTaxCat,
+                    'address': addrCtrl.text.trim(),
+                    'phone': phoneCtrl.text.trim(),
+                    'fiscal_year': 'Hamle 1 - Sene 30',
+                  };
+                  if (isNewCompany) {
+                    await dbHelper.addNewCompanyProfile(payload);
+                  } else {
+                    await dbHelper.saveCompanyProfile(payload);
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  await _refreshDashboard();
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Company Saved & Full +3 Spaced Chart of Accounts Loaded for $selectedEntity!'),
+                    ),
+                  );
+                } catch (e) {
+                  if (!ctx.mounted) return;
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    SnackBar(content: Text('Error saving company: $e'), backgroundColor: Colors.red.shade800),
+                  );
+                }
               },
               child: const Text('Save Company'),
             ),
