@@ -365,7 +365,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     const Text(
                     'IFRS • IPSAS • Role-Based Security',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
-                  ),   
+                  ),
                   const SizedBox(height: 18),
                   DropdownButtonFormField<String>(
                     value: userList.any((u) => u['username'].toString() == selectedUsername) ? selectedUsername : null,
