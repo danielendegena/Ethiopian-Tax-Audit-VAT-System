@@ -361,10 +361,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     'Ethiopian ERP & Tax Accounting',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'IFRS • IPSAS • Role-Based Security'
+                    
+                    const Text(
+                    'IFRS • IPSAS • Role-Based Security',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                   const SizedBox(height: 18),
