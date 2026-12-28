@@ -22,6 +22,28 @@ class _MaintainScreenState extends State<MaintainScreen>
   List<Map<String, dynamic>> items = [];
   List<Map<String, dynamic>> employees = [];
   List<Map<String, dynamic>> assets = [];
+  Map<String, dynamic>? companyProfile;
+
+  static const List<String> peachtreeAccountTypes = [
+    'Fixed Assets',
+    'Accumulated Depreciation',
+    'Other Assets',
+    'Other Current Assets',
+    'Inventory',
+    'Accounts Receivable',
+    'Cash',
+    "Equity-doesn't close",
+    'Equity-gets closed',
+    'Equity-Retained Earnings',
+    'Drawings',
+    'Dividend',
+    'Long Term Liabilities',
+    'Accounts Payable',
+    'Other Current Liabilities',
+    'Income',
+    'Cost of Sales',
+    'Expenses',
+  ];
 
   static const List<String> ethiopianAllowances = [
     'Transportation Allowance',
@@ -57,6 +79,7 @@ class _MaintainScreenState extends State<MaintainScreen>
   Future<void> _loadAll() async {
     final db = await dbHelper.database;
     final compId = await dbHelper.getActiveCompanyId();
+    final comp = await dbHelper.getCompanyProfile();
     final accRes = await dbHelper.getChartOfAccounts();
     final custRes = await db.query('parties', where: "company_id = ? AND type = 'Customer'", whereArgs: [compId], orderBy: 'id DESC');
     final vendRes = await db.query('parties', where: "company_id = ? AND type = 'Vendor'", whereArgs: [compId], orderBy: 'id DESC');
@@ -66,6 +89,7 @@ class _MaintainScreenState extends State<MaintainScreen>
 
     if (!mounted) return;
     setState(() {
+      companyProfile = comp;
       accounts = accRes;
       customers = custRes;
       vendors = vendRes;
@@ -111,7 +135,7 @@ class _MaintainScreenState extends State<MaintainScreen>
   }
 
   // ===========================================================================
-  // TAB 1: CHART OF ACCOUNTS (3 EQUITY TYPES + DIVIDEND, NO LIQUIDITY INPUT)
+  // TAB 1: CHART OF ACCOUNTS (PEACHTREE TYPES + +3 SPACING + EDIT & REGENERATE)
   // ===========================================================================
   Widget _buildAccountsTab() {
     return Column(
@@ -121,10 +145,19 @@ class _MaintainScreenState extends State<MaintainScreen>
           child: Row(
             children: [
               Expanded(
+                flex: 2,
                 child: ElevatedButton.icon(
-                  onPressed: _showAddAccountDialog,
+                  onPressed: () => _showAccountDialog(),
                   icon: const Icon(Icons.add),
-                  label: const Text('Register Account (ID No. & Account Name)'),
+                  label: const Text('Add New Account (+3 Spacing)'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _showGenerateEntityCoaDialog,
+                  icon: const Icon(Icons.auto_fix_high),
+                  label: const Text('Load Entity COA'),
                 ),
               ),
             ],
@@ -136,7 +169,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                   child: Padding(
                     padding: EdgeInsets.all(24),
                     child: Text(
-                      'No accounts registered yet.\nTap "Register Account" to enter your Account ID No. and Account Name.',
+                      'No accounts registered yet.\nTap "Load Entity COA" to generate the full +3 spaced Ethiopian Chart of Accounts or "Add New Account".',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -160,13 +193,24 @@ class _MaintainScreenState extends State<MaintainScreen>
                           '${a['account_id']} - ${a['account_name']}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        subtitle: Text('Classification: ${a['type']} | Beginning Balance: ${fmt.format(bal)} ETB'),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete_outline, color: Colors.red),
-                          onPressed: () async {
-                            await dbHelper.deleteChartAccount(a['id'] as int);
-                            _loadAll();
-                          },
+                        subtitle: Text('Account Type: ${a['type']} | Beginning Balance: ${fmt.format(bal)} ETB'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Edit Account & Beginning Balance',
+                              icon: const Icon(Icons.edit, color: Color(0xFF17365D)),
+                              onPressed: () => _showAccountDialog(existingAccount: a),
+                            ),
+                            IconButton(
+                              tooltip: 'Delete Account',
+                              icon: const Icon(Icons.delete_outline, color: Colors.red),
+                              onPressed: () async {
+                                await dbHelper.deleteChartAccount(a['id'] as int);
+                                _loadAll();
+                              },
+                            ),
+                          ],
                         ),
                       ),
                     );
@@ -177,47 +221,91 @@ class _MaintainScreenState extends State<MaintainScreen>
     );
   }
 
-  void _showAddAccountDialog() {
-    final idCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final balCtrl = TextEditingController(text: '0.00');
-    String type = 'Non-Current Asset';
-
-    final accountTypes = [
-      'Non-Current Asset',
-      'Current Asset',
-      "Equity-doesn't close",
-      'Equity-gets closed',
-      'Equity-Retained Earnings',
-      'Drawings',
-      'Dividend',
-      'Non-Current Liability',
-      'Current Liability',
-      'Revenue',
-      'COGS',
-      'Expense',
+  void _showGenerateEntityCoaDialog() {
+    const entityOptions = [
+      'Sole Proprietorship',
+      'Private Limited Company (PLC)',
+      'Share Company (S.C.)',
+      'Partnership',
+      'Public Sector / Government Enterprise',
+      'Non-Governmental Organization (NGO)',
+      'Construction Enterprise',
+      'Manufacturing Industry',
+      'Import & Export Enterprise',
+      'Service & Consultancy Enterprise',
+      'Cooperative / Union',
     ];
-
-    int autoLiquidityForType(String t) {
-      if (t == 'Non-Current Asset' || t == 'Non-Current Liability') return 10;
-      if (t.startsWith('Equity') || t == 'Drawings' || t == 'Dividend') return 20;
-      if (t == 'Current Asset' || t == 'Current Liability') return 50;
-      return 30;
-    }
+    final currentEntity = companyProfile?['entity_type']?.toString() ?? 'Private Limited Company (PLC)';
+    String selectedEntity = entityOptions.contains(currentEntity) ? currentEntity : 'Private Limited Company (PLC)';
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Register Chart of Account'),
+          title: const Text('Generate Ethiopian COA (+3 Spacing)'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Select Business Entity Type to load all standard Ethiopian accounts ordered from Less Liquidity to Higher Liquidity with 3-number intervals:',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: selectedEntity,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Business Entity Type', border: OutlineInputBorder()),
+                items: entityOptions.map((e) => DropdownMenuItem(value: e, child: Text(e, overflow: TextOverflow.ellipsis))).toList(),
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => selectedEntity = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                                await dbHelper.generateDefaultChartForEntity(selectedEntity, overwrite: true);
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _loadAll();
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Loaded Chart of Accounts for $selectedEntity!')),
+                );
+              },
+              child: const Text('Generate Accounts'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showAccountDialog({Map<String, dynamic>? existingAccount}) {
+    final isEdit = existingAccount != null;
+    final idCtrl = TextEditingController(text: isEdit ? existingAccount['account_id'].toString() : '');
+    final nameCtrl = TextEditingController(text: isEdit ? existingAccount['account_name'].toString() : '');
+    final balCtrl = TextEditingController(
+      text: isEdit ? ((existingAccount['balance'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2) : '0.00',
+    );
+    final rawType = isEdit ? existingAccount['type'].toString() : 'Fixed Assets';
+    String type = peachtreeAccountTypes.contains(rawType) ? rawType : 'Fixed Assets';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(isEdit ? 'Edit Account & Beginning Balance' : 'Add Chart of Account'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
                   controller: idCtrl,
+                  readOnly: isEdit,
                   decoration: const InputDecoration(
-                    labelText: 'Account ID No. (e.g., 1010, 1500, 4010)',
+                    labelText: 'Account ID No. (e.g., 1001, 1004, 1101)',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -232,11 +320,12 @@ class _MaintainScreenState extends State<MaintainScreen>
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: type,
+                  isExpanded: true,
                   decoration: const InputDecoration(
-                    labelText: 'Account Classification',
+                    labelText: 'Account Type (Peachtree Classification)',
                     border: OutlineInputBorder(),
                   ),
-                  items: accountTypes.map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                  items: peachtreeAccountTypes.map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
                   onChanged: (v) {
                     if (v != null) setDialogState(() => type = v);
                   },
@@ -262,13 +351,12 @@ class _MaintainScreenState extends State<MaintainScreen>
                   accountId: idCtrl.text.trim(),
                   accountName: nameCtrl.text.trim(),
                   type: type,
-                  liquidityOrder: autoLiquidityForType(type),
                   openingBalance: double.tryParse(balCtrl.text) ?? 0.0,
                 );
                 if (ctx.mounted) Navigator.pop(ctx);
                 _loadAll();
               },
-              child: const Text('Save Account'),
+              child: Text(isEdit ? 'Update Account' : 'Save Account'),
             ),
           ],
         ),
@@ -812,8 +900,8 @@ class _MaintainScreenState extends State<MaintainScreen>
                   if (ctx.mounted) Navigator.pop(ctx);
                   await _loadAll();
                   if (!mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Inventory Item Saved Successfully!')),
+                  ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Inventory Item Saved Successfully!')),
                   );
                 },
                 child: const Text('Save Item'),
@@ -973,7 +1061,6 @@ class _MaintainScreenState extends State<MaintainScreen>
                   decoration: const InputDecoration(labelText: 'Monthly Basic Salary (ETB)', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
-                // 1. Taxable Allowance Dropdown + Amount
                 DropdownButtonFormField<String>(
                   value: taxAllowType,
                   isExpanded: true,
@@ -990,7 +1077,6 @@ class _MaintainScreenState extends State<MaintainScreen>
                   decoration: InputDecoration(labelText: '$taxAllowType Amount (ETB)', border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
-                // 2. Non-Taxable Allowance Dropdown + Amount
                 DropdownButtonFormField<String>(
                   value: nonTaxAllowType,
                   isExpanded: true,
@@ -1007,7 +1093,6 @@ class _MaintainScreenState extends State<MaintainScreen>
                   decoration: InputDecoration(labelText: '$nonTaxAllowType Amount (ETB)', border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
-                // 3. Other Non-Taxable Allowance Dropdown + Amount
                 DropdownButtonFormField<String>(
                   value: otherNonTaxType,
                   isExpanded: true,
@@ -1024,17 +1109,16 @@ class _MaintainScreenState extends State<MaintainScreen>
                   decoration: InputDecoration(labelText: '$otherNonTaxType Amount (ETB)', border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
-                // 4. Other Amount (Bonus / Other Income)
                 TextField(
                   controller: otherAmountCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(labelText: 'Other Amount / Bonus (ETB)', border: OutlineInputBorder()),
-                                  ),
+                ),
                 SwitchListTile(
                   title: const Text('Permanent Employee'),
                   subtitle: const Text('Applies 7% Employee & 11% Employer Pension'),
                   value: isPermanent,
-                  onChanged: (v) => setDialogState(() => isPermanent = v),
+                                    onChanged: (v) => setDialogState(() => isPermanent = v),
                 ),
               ],
             ),
@@ -1077,7 +1161,7 @@ class _MaintainScreenState extends State<MaintainScreen>
   }
 
   // ===========================================================================
-  // TAB 6: FIXED ASSETS (LINKED WITH CHART OF ACCOUNTS)
+  // TAB 6: FIXED ASSETS (ANNUAL DEPRECIATION RATE + AUTO MONTH-END ADJUSTING)
   // ===========================================================================
   Widget _buildAssetsTab() {
     return Column(
@@ -1087,10 +1171,32 @@ class _MaintainScreenState extends State<MaintainScreen>
           child: Row(
             children: [
               Expanded(
+                flex: 2,
                 child: ElevatedButton.icon(
                   onPressed: _showAddAssetDialog,
                   icon: const Icon(Icons.add_business),
-                  label: const Text('Register Fixed Asset (Linked to Chart of Accounts)'),
+                  label: const Text('Register Fixed Asset'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final count = await dbHelper.runAutoMonthEndDepreciation();
+                    await _loadAll();
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          count > 0
+                              ? 'Auto Month-End Adjusting Entry posted for $count asset(s)!'
+                              : 'All fixed assets are already depreciated for this month.',
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.autorenew),
+                  label: const Text('Month-End Auto Adj.'),
                 ),
               ),
             ],
@@ -1120,7 +1226,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                               children: [
                                 Expanded(
                                   child: Text(
-                                    '${a['asset_code'] ?? ''} - ${a['asset_name']} (${rate.toStringAsFixed(0)}%)',
+                                    '${a['asset_code'] ?? ''} - ${a['asset_name']} (${rate.toStringAsFixed(0)}% Annual)',
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                                   ),
                                 ),
@@ -1142,7 +1248,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                                 OutlinedButton.icon(
                                   onPressed: () => _postDepreciation(a, isMonthly: true),
                                   icon: const Icon(Icons.calendar_view_month, size: 16),
-                                  label: const Text('Post Monthly Dep.'),
+                                  label: const Text('Post Monthly Dep. (÷12)'),
                                 ),
                                 const SizedBox(width: 8),
                                 ElevatedButton.icon(
@@ -1165,20 +1271,20 @@ class _MaintainScreenState extends State<MaintainScreen>
 
   Future<void> _postDepreciation(Map<String, dynamic> asset, {required bool isMonthly}) async {
     final cost = (asset['cost'] as num?)?.toDouble() ?? 0.0;
-    final rate = (asset['depreciation_rate'] as num?)?.toDouble() ?? 20.0;
+    final annualRate = (asset['depreciation_rate'] as num?)?.toDouble() ?? 20.0;
     final accum = (asset['accumulated_depreciation'] as num?)?.toDouble() ?? 0.0;
     final remaining = (cost - accum).clamp(0.0, double.infinity);
     if (remaining <= 0) return;
 
-    final annualDep = cost * (rate / 100.0);
+    final annualDep = cost * (annualRate / 100.0);
     final depAmount = (isMonthly ? (annualDep / 12.0) : annualDep).clamp(0.0, remaining);
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final expAcc = (asset['dep_expense_account']?.toString().trim() ?? '').isNotEmpty
         ? asset['dep_expense_account'].toString()
-        : '6300';
+        : '6009';
     final accumAcc = (asset['accum_dep_account']?.toString().trim() ?? '').isNotEmpty
         ? asset['accum_dep_account'].toString()
-        : '1590';
+        : '1006';
 
     final db = await dbHelper.database;
     await db.update('fixed_assets', {'accumulated_depreciation': accum + depAmount}, where: 'id = ?', whereArgs: [asset['id']]);
@@ -1189,7 +1295,7 @@ class _MaintainScreenState extends State<MaintainScreen>
       accountName: 'Depreciation Expense',
       description: '${isMonthly ? 'Monthly' : 'Annual'} Depreciation - ${asset['asset_name']}',
       debit: depAmount,
-      sourceType: 'Depreciation',
+      sourceType: 'AdjustingEntry',
     );
     await dbHelper.postJournalLine(
       date: today,
@@ -1198,7 +1304,7 @@ class _MaintainScreenState extends State<MaintainScreen>
       accountName: 'Accumulated Depreciation',
       description: 'Accumulated Depreciation - ${asset['asset_name']}',
       credit: depAmount,
-      sourceType: 'Depreciation',
+      sourceType: 'AdjustingEntry',
     );
 
     if (!mounted) return;
@@ -1216,10 +1322,10 @@ class _MaintainScreenState extends State<MaintainScreen>
     String? selectedAssetAccountId;
     String? selectedExpAccountId;
     String? selectedAccumAccountId;
-    double rate = 20.0;
+    double annualRate = 20.0;
 
-    final nonCurrentAssetAccounts = accounts.where((a) => a['type'] == 'Non-Current Asset').toList();
-    final assetDropdownSource = nonCurrentAssetAccounts.isNotEmpty ? nonCurrentAssetAccounts : accounts;
+    final fixedAssetAccounts = accounts.where((a) => a['type'] == 'Fixed Assets').toList();
+    final assetDropdownSource = fixedAssetAccounts.isNotEmpty ? fixedAssetAccounts : accounts;
 
     showDialog(
       context: context,
@@ -1233,7 +1339,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                 DropdownButtonFormField<String>(
                   value: selectedAssetAccountId,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Select Asset from Chart of Accounts', border: OutlineInputBorder()),
+                                    decoration: const InputDecoration(labelText: 'Select Asset from Chart of Accounts', border: OutlineInputBorder()),
                   items: assetDropdownSource.map((a) {
                     final id = a['account_id'].toString();
                     return DropdownMenuItem<String>(value: id, child: Text('$id - ${a['account_name']}', overflow: TextOverflow.ellipsis));
@@ -1243,7 +1349,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                     final matched = accounts.firstWhere((a) => a['account_id'].toString() == val);
                     setDialogState(() {
                       selectedAssetAccountId = val;
-                                            codeCtrl.text = matched['account_id'].toString();
+                      codeCtrl.text = matched['account_id'].toString();
                       nameCtrl.text = matched['account_name'].toString();
                     });
                   },
@@ -1260,18 +1366,18 @@ class _MaintainScreenState extends State<MaintainScreen>
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<double>(
-                  value: rate,
-                  decoration: const InputDecoration(labelText: 'Tax Depreciation Rate', border: OutlineInputBorder()),
+                  value: annualRate,
+                  decoration: const InputDecoration(labelText: 'Annual Depreciation Rate (%)', border: OutlineInputBorder()),
                   items: const [
-                    DropdownMenuItem<double>(value: 25.0, child: Text('25% - Computers & Software')),
-                    DropdownMenuItem<double>(value: 20.0, child: Text('20% - Vehicles, Machinery & Furniture')),
-                    DropdownMenuItem<double>(value: 15.0, child: Text('15% - Special Industrial Equipment')),
-                    DropdownMenuItem<double>(value: 10.0, child: Text('10% - Intangible Assets')),
-                    DropdownMenuItem<double>(value: 5.0, child: Text('5% - Buildings & Constructions')),
-                    DropdownMenuItem<double>(value: 0.0, child: Text('0% - Land (Non-Depreciable)')),
+                    DropdownMenuItem<double>(value: 25.0, child: Text('25% Annually - Computers & Software')),
+                    DropdownMenuItem<double>(value: 20.0, child: Text('20% Annually - Vehicles, Machinery & Furniture')),
+                    DropdownMenuItem<double>(value: 15.0, child: Text('15% Annually - Special Industrial Equipment')),
+                    DropdownMenuItem<double>(value: 10.0, child: Text('10% Annually - Intangible Assets')),
+                    DropdownMenuItem<double>(value: 5.0, child: Text('5% Annually - Buildings & Constructions')),
+                    DropdownMenuItem<double>(value: 0.0, child: Text('0% Annually - Land (Non-Depreciable)')),
                   ],
                   onChanged: (v) {
-                    if (v != null) setDialogState(() => rate = v);
+                    if (v != null) setDialogState(() => annualRate = v);
                   },
                 ),
                 const SizedBox(height: 8),
@@ -1305,7 +1411,7 @@ class _MaintainScreenState extends State<MaintainScreen>
                   'asset_code': codeCtrl.text.trim(),
                   'asset_name': nameCtrl.text.trim(),
                   'cost': double.tryParse(costCtrl.text) ?? 0.0,
-                  'depreciation_rate': rate,
+                  'depreciation_rate': annualRate,
                   'purchase_date': dateCtrl.text.trim(),
                   'accumulated_depreciation': 0.0,
                   'asset_account': selectedAssetAccountId ?? codeCtrl.text.trim(),
