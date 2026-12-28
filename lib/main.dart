@@ -570,7 +570,7 @@ class _PeachtreeMainWorkspaceState extends State<PeachtreeMainWorkspace> {
                       const PopupMenuItem(value: 'new_company', child: Text('Create New Company (Add Company)')),
                       const PopupMenuItem(value: 'switch_company', child: Text('Switch / Open Company')),
                       const PopupMenuDivider(),
-                      const PopupMenuItem(value: 'users', child: Text('User Security & Passwords (Role-Based)'
+                      const PopupMenuItem(value: 'users', child: Text('User Security & Passwords (Role-Based)),
                       const PopupMenuDivider(),
                       const PopupMenuItem(value: 'backup', child: Text('Backup Database (.db)')),
                       const PopupMenuItem(value: 'restore', child: Text('Restore Database (.db)')),
