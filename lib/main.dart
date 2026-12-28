@@ -414,8 +414,6 @@ class _LoginScreenState extends State<LoginScreen> {
                       label: const Text('OPEN COMPANY'),
                     ),
                   ),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -425,6 +423,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 }
+
 // =============================================================================
 // 4. PEACHTREE MAIN WORKSPACE (ROLE-BASED ACCESS + MULTI-COMPANY + FLOWCHARTS)
 // =============================================================================
