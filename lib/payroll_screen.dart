@@ -67,7 +67,19 @@ class _PayrollScreenState extends State<PayrollScreen> {
       companyProfile = comp;
       employees = emps;
       accounts = coa;
+      if (drSalaryExpAccId == null && coa.any((a) => a['account_id'].toString() == '6000')) drSalaryExpAccId = '6000';
+      if (drEmployerPensionExpAccId == null && coa.any((a) => a['account_id'].toString() == '6003')) drEmployerPensionExpAccId = '6003';
+      if (crNetPayCashAccId == null && coa.any((a) => a['account_id'].toString() == '1121')) crNetPayCashAccId = '1121';
+      if (crEitPayableAccId == null && coa.any((a) => a['account_id'].toString() == '2109')) crEitPayableAccId = '2109';
+      if (crEmpPension7AccId == null && coa.any((a) => a['account_id'].toString() == '2112')) crEmpPension7AccId = '2112';
+      if (crCompPension11AccId == null && coa.any((a) => a['account_id'].toString() == '2115')) crCompPension11AccId = '2115';
     });
+  }
+
+  String _accName(String? id) {
+    if (id == null || id.isEmpty) return '';
+    final m = accounts.where((a) => a['account_id'].toString() == id).toList();
+    return m.isNotEmpty ? m.first['account_name'].toString() : '';
   }
 
   Map<String, dynamic> _buildComputedRow(
@@ -172,9 +184,37 @@ class _PayrollScreenState extends State<PayrollScreen> {
       activeSheetRows.add(_buildComputedRow(emp));
     });
   }
-    @override
+    List<List<String>> _buildPayrollJournalRows() {
+    final totals = _sheetTotals;
+    final pDate = payDateCtrl.text.trim();
+    final rows = <List<String>>[];
+
+    if (totals['gross']! > 0 && (drSalaryExpAccId ?? '').isNotEmpty) {
+      rows.add([pDate, drSalaryExpAccId!, _accName(drSalaryExpAccId), fmt.format(totals['gross']!), '-']);
+    }
+    if (totals['pc11']! > 0 && (drEmployerPensionExpAccId ?? '').isNotEmpty) {
+      rows.add([pDate, drEmployerPensionExpAccId!, _accName(drEmployerPensionExpAccId), fmt.format(totals['pc11']!), '-']);
+    }
+    if (totals['net']! > 0 && (crNetPayCashAccId ?? '').isNotEmpty) {
+      rows.add([pDate, crNetPayCashAccId!, _accName(crNetPayCashAccId), '-', fmt.format(totals['net']!)]);
+    }
+    if (totals['eit']! > 0 && (crEitPayableAccId ?? '').isNotEmpty) {
+      rows.add([pDate, crEitPayableAccId!, _accName(crEitPayableAccId), '-', fmt.format(totals['eit']!)]);
+    }
+    if (totals['pc7']! > 0 && (crEmpPension7AccId ?? '').isNotEmpty) {
+      rows.add([pDate, crEmpPension7AccId!, _accName(crEmpPension7AccId), '-', fmt.format(totals['pc7']!)]);
+    }
+    if (totals['pc11']! > 0 && (crCompPension11AccId ?? '').isNotEmpty) {
+      rows.add([pDate, crCompPension11AccId!, _accName(crCompPension11AccId), '-', fmt.format(totals['pc11']!)]);
+    }
+    return rows;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final totals = _sheetTotals;
+    final journalPreviewRows = _buildPayrollJournalRows();
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Payroll Registration Sheet'),
@@ -230,7 +270,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
                               final picked = await showDatePicker(
                                 context: context,
                                 initialDate: DateTime.tryParse(payDateCtrl.text) ?? DateTime.now(),
-                                firstDate: DateTime(2010),
+                                firstDate: DateTime(2000),
                                 lastDate: DateTime(2050),
                               );
                               if (picked != null) {
@@ -346,7 +386,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
                             DataColumn(label: Text('Basic Salary'), numeric: true),
                             DataColumn(label: Text('OTE'), numeric: true),
                             DataColumn(label: Text('Taxable Allowance'), numeric: true),
-                            DataColumn(label: Text('Non-Taxable Allowance'), numeric: true),
+                                                        DataColumn(label: Text('Non-Taxable Allowance'), numeric: true),
                             DataColumn(label: Text('Other Non-Taxable Allowance'), numeric: true),
                             DataColumn(label: Text('Bonus'), numeric: true),
                             DataColumn(label: Text('Gross Salary'), numeric: true),
@@ -364,7 +404,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
                                 onSelectChanged: (_) => _editRowValues(idx),
                                 cells: [
                                   DataCell(Text(r['emp_code'].toString())),
-                                                                    DataCell(Text(r['full_name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold))),
+                                  DataCell(Text(r['full_name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold))),
                                   DataCell(Text(fmt.format(r['basic_salary']))),
                                   DataCell(Text(fmt.format(r['ote']), style: const TextStyle(color: Colors.indigo, fontWeight: FontWeight.w600))),
                                   DataCell(Text(fmt.format(r['taxable_allowance']))),
@@ -404,6 +444,30 @@ class _PayrollScreenState extends State<PayrollScreen> {
                           ],
                         ),
                       ),
+                      if (journalPreviewRows.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        const Text(
+                          'Payroll General Ledger Journal Entry (2 Debits & 4 Credits)',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF17365D)),
+                        ),
+                        const SizedBox(height: 6),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: DataTable(
+                            headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
+                            columns: const [
+                              DataColumn(label: Text('Date')),
+                              DataColumn(label: Text('Acc ID')),
+                              DataColumn(label: Text('Account')),
+                              DataColumn(label: Text('Dr Balance'), numeric: true),
+                              DataColumn(label: Text('Cr Balance'), numeric: true),
+                            ],
+                            rows: journalPreviewRows
+                                .map((jr) => DataRow(cells: jr.map((cell) => DataCell(Text(cell))).toList()))
+                                .toList(),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 14),
                       SizedBox(
                         height: 48,
@@ -414,7 +478,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
                           ),
                           onPressed: isPosting ? null : _postPayrollToLedger,
                           icon: const Icon(Icons.check_circle),
-                          label: Text(isPosting ? 'Posting Payroll...' : 'POST PAYROLL & SAVE REGISTRATION SHEET'),
+                          label: Text(isPosting ? 'Posting Payroll...' : 'POST TO GL LEDGER & SAVE PAYROLL SHEET'),
                         ),
                       ),
                     ],
@@ -614,6 +678,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
         );
       }
 
+      await _printOrExportPayrollPdf(isExport: false);
       await _loadData();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -628,6 +693,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
     final pdf = pw.Document();
     final compName = companyProfile?['name']?.toString() ?? 'Company Name';
     final totals = _sheetTotals;
+    final journalRows = _buildPayrollJournalRows();
 
     final tableRows = <List<String>>[
       ...activeSheetRows.map((r) => [
@@ -691,11 +757,11 @@ class _PayrollScreenState extends State<PayrollScreen> {
               'Non-Tax',
               'Oth Non-Tax',
               'Bonus',
-              'Gross',
+                            'Gross',
               'Taxable',
               'EIT',
               'PC 7%',
-                            'Oth Ded',
+              'Oth Ded',
               'Tot Ded',
               'Net Pay',
             ],
@@ -705,7 +771,20 @@ class _PayrollScreenState extends State<PayrollScreen> {
             cellStyle: const pw.TextStyle(fontSize: 6.5),
             border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
           ),
-          pw.SizedBox(height: 18),
+          if (journalRows.isNotEmpty) ...[
+            pw.SizedBox(height: 12),
+            pw.Text('Payroll Journal Entry (2 Debits & 4 Credits)', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 4),
+            pw.TableHelper.fromTextArray(
+              headers: ['Date', 'Acc ID', 'Account', 'Dr Balance', 'Cr Balance'],
+              data: journalRows,
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 7.5, color: PdfColors.white),
+              headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF17365D)),
+              cellStyle: const pw.TextStyle(fontSize: 7.5),
+              border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+            ),
+          ],
+          pw.SizedBox(height: 16),
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
@@ -756,3 +835,4 @@ class _PayrollScreenState extends State<PayrollScreen> {
     }
   }
 }
+
