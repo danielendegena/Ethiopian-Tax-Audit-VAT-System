@@ -10,6 +10,30 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'database_helper.dart';
 
+class _SalesJournalRow {
+  TextEditingController dateCtrl;
+  String? accountId;
+  String accountName;
+  TextEditingController drCtrl;
+  TextEditingController crCtrl;
+
+  _SalesJournalRow({
+    required String defaultDate,
+    this.accountId,
+    this.accountName = '',
+    double dr = 0.0,
+    double cr = 0.0,
+  })  : dateCtrl = TextEditingController(text: defaultDate),
+        drCtrl = TextEditingController(text: dr > 0 ? dr.toStringAsFixed(2) : ''),
+        crCtrl = TextEditingController(text: cr > 0 ? cr.toStringAsFixed(2) : '');
+
+  void dispose() {
+    dateCtrl.dispose();
+    drCtrl.dispose();
+    crCtrl.dispose();
+  }
+}
+
 class SalesScreen extends StatefulWidget {
   final int initialTabIndex;
   const SalesScreen({super.key, this.initialTabIndex = 0});
@@ -45,24 +69,11 @@ class _SalesScreenState extends State<SalesScreen>
   final unitPriceCtrl = TextEditingController(text: '0');
   final paidCtrl = TextEditingController(text: '0');
 
-  // Extra 1 Debit & 1 Credit Line
-  String? extraDrAccId;
-  final extraDrAmtCtrl = TextEditingController(text: '0');
-  String? extraCrAccId;
-  final extraCrAmtCtrl = TextEditingController(text: '0');
-
   String supplyCategory = '15% Standard';
   String selectedWhtType = 'No WHT (0%)';
   String paymentMethod = 'Cash';
 
-  String? cashAccId;
-  String? arAccId;
-  String? salesAccId;
-  String? vatAccId;
-  String? whtRecAccId;
-  String? cogsAccId;
-  String? invAssetAccId;
-
+  final List<_SalesJournalRow> journalGrid = [];
   bool isSaving = false;
 
   @override
@@ -74,6 +85,9 @@ class _SalesScreenState extends State<SalesScreen>
       initialIndex: widget.initialTabIndex.clamp(0, 2),
     );
     invNoCtrl.text = 'INV-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    journalGrid.add(_SalesJournalRow(defaultDate: today));
+    journalGrid.add(_SalesJournalRow(defaultDate: today));
     _loadInitialData();
   }
 
@@ -89,8 +103,9 @@ class _SalesScreenState extends State<SalesScreen>
     qtyCtrl.dispose();
     unitPriceCtrl.dispose();
     paidCtrl.dispose();
-    extraDrAmtCtrl.dispose();
-    extraCrAmtCtrl.dispose();
+    for (final r in journalGrid) {
+      r.dispose();
+    }
     super.dispose();
   }
 
@@ -119,13 +134,93 @@ class _SalesScreenState extends State<SalesScreen>
       accounts = coa;
       salesDocs = docs;
       salesOrders = orders;
-      salesAccId ??= defSales;
-      arAccId ??= defAr;
-      cashAccId ??= defCash;
-      vatAccId ??= defVat;
       if (defVatType != null) supplyCategory = defVatType;
       if (defTerms != null) paymentMethod = defTerms;
     });
+
+    if (journalGrid.length == 2 &&
+        (journalGrid[0].accountId ?? '').isEmpty &&
+        (journalGrid[1].accountId ?? '').isEmpty &&
+        coa.isNotEmpty) {
+      _prefillDefaultJournalLines(
+        drAcc: paymentMethod == 'Cash' ? defCash : defAr,
+        crSalesAcc: defSales,
+        crVatAcc: defVat,
+      );
+    }
+  }
+
+  void _prefillDefaultJournalLines({String? drAcc, String? crSalesAcc, String? crVatAcc}) {
+    final today = dateCtrl.text.trim();
+    String findName(String? id) {
+      if (id == null || id.isEmpty) return '';
+      final m = accounts.where((a) => a['account_id'].toString() == id).toList();
+      return m.isNotEmpty ? m.first['account_name'].toString() : '';
+    }
+
+    setState(() {
+      for (final r in journalGrid) {
+        r.dispose();
+      }
+      journalGrid.clear();
+      journalGrid.add(_SalesJournalRow(
+        defaultDate: today,
+        accountId: drAcc,
+        accountName: findName(drAcc),
+        dr: _netTotal,
+      ));
+      journalGrid.add(_SalesJournalRow(
+        defaultDate: today,
+        accountId: crSalesAcc,
+        accountName: findName(crSalesAcc),
+        cr: _baseAmount,
+      ));
+      if (_vatAmount > 0 && (crVatAcc ?? '').isNotEmpty) {
+        journalGrid.add(_SalesJournalRow(
+          defaultDate: today,
+          accountId: crVatAcc,
+          accountName: findName(crVatAcc),
+          cr: _vatAmount,
+        ));
+      }
+    });
+  }
+
+  void _recalculateDefaultLinesIfAuto() {
+    if (journalGrid.isEmpty) return;
+    setState(() {
+      if (journalGrid.isNotEmpty && (double.tryParse(journalGrid[0].drCtrl.text) ?? 0.0) >= 0) {
+        journalGrid[0].drCtrl.text = _netTotal > 0 ? _netTotal.toStringAsFixed(2) : '';
+      }
+      if (journalGrid.length >= 2) {
+        journalGrid[1].crCtrl.text = _baseAmount > 0 ? _baseAmount.toStringAsFixed(2) : '';
+      }
+      if (journalGrid.length >= 3 && _vatAmount > 0) {
+        journalGrid[2].crCtrl.text = _vatAmount.toStringAsFixed(2);
+      }
+    });
+  }
+
+  void _addNewRowIfLast(int index) {
+    if (index == journalGrid.length - 1) {
+      final d = dateCtrl.text.trim();
+      setState(() {
+        journalGrid.add(_SalesJournalRow(defaultDate: d));
+      });
+    }
+  }
+
+  Future<void> _pickRowDate(TextEditingController ctrl) async {
+    final initial = DateTime.tryParse(ctrl.text) ?? DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2050),
+    );
+    if (picked != null) {
+      setState(() => ctrl.text = DateFormat('yyyy-MM-dd').format(picked));
+    }
   }
 
   double get _baseAmount {
@@ -156,7 +251,9 @@ class _SalesScreenState extends State<SalesScreen>
     return unitCost * qtySold;
   }
 
-  @override
+  double get _gridTotalDr => journalGrid.fold(0.0, (s, r) => s + (double.tryParse(r.drCtrl.text) ?? 0.0));
+  double get _gridTotalCr => journalGrid.fold(0.0, (s, r) => s + (double.tryParse(r.crCtrl.text) ?? 0.0));
+    @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
@@ -197,7 +294,8 @@ class _SalesScreenState extends State<SalesScreen>
       ),
     );
   }
-    Widget _buildSalesInvoiceTab({required bool isOrderMode}) {
+
+  Widget _buildSalesInvoiceTab({required bool isOrderMode}) {
     final activeList = isOrderMode ? salesOrders : salesDocs;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
@@ -222,17 +320,7 @@ class _SalesScreenState extends State<SalesScreen>
                         child: TextField(
                           controller: dateCtrl,
                           readOnly: true,
-                          onTap: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: DateTime.tryParse(dateCtrl.text) ?? DateTime.now(),
-                              firstDate: DateTime(2010),
-                              lastDate: DateTime(2050),
-                            );
-                            if (picked != null) {
-                              setState(() => dateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
-                            }
-                          },
+                          onTap: () => _pickRowDate(dateCtrl),
                           decoration: InputDecoration(
                             labelText: isOrderMode ? 'Order Date' : 'Invoice Date',
                             border: const OutlineInputBorder(),
@@ -356,16 +444,8 @@ class _SalesScreenState extends State<SalesScreen>
                         descCtrl.text = it['item_name']?.toString() ?? '';
                         unitPriceCtrl.text = (it['selling_price'] ?? 0).toString();
                         supplyCategory = it['vat_type']?.toString() ?? '15% Standard';
-                        if ((it['sales_account_id']?.toString() ?? '').isNotEmpty) {
-                          salesAccId = it['sales_account_id'].toString();
-                        }
-                        if ((it['cogs_account_id']?.toString() ?? '').isNotEmpty) {
-                          cogsAccId = it['cogs_account_id'].toString();
-                        }
-                        if ((it['inventory_account_id']?.toString() ?? '').isNotEmpty) {
-                          invAssetAccId = it['inventory_account_id'].toString();
-                        }
                       });
+                      _recalculateDefaultLinesIfAuto();
                     },
                   ),
                   const SizedBox(height: 10),
@@ -380,7 +460,7 @@ class _SalesScreenState extends State<SalesScreen>
                         child: TextField(
                           controller: qtyCtrl,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          onChanged: (_) => setState(() {}),
+                          onChanged: (_) => _recalculateDefaultLinesIfAuto(),
                           decoration: const InputDecoration(labelText: 'Quantity', border: OutlineInputBorder()),
                         ),
                       ),
@@ -389,8 +469,8 @@ class _SalesScreenState extends State<SalesScreen>
                         child: TextField(
                           controller: unitPriceCtrl,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(labelText: 'Unit Price (ETB)', border: OutlineInputBorder()),
+                          onChanged: (_) => _recalculateDefaultLinesIfAuto(),
+                                                    decoration: const InputDecoration(labelText: 'Unit Price (ETB)', border: OutlineInputBorder()),
                         ),
                       ),
                     ],
@@ -401,14 +481,17 @@ class _SalesScreenState extends State<SalesScreen>
                       Expanded(
                         child: DropdownButtonFormField<String>(
                           value: supplyCategory,
-                                                    decoration: const InputDecoration(labelText: 'VAT Rate Type', border: OutlineInputBorder()),
+                          decoration: const InputDecoration(labelText: 'VAT Rate Type', border: OutlineInputBorder()),
                           items: const [
-                            DropdownMenuItem(value: '15% Standard', child: Text('15% Standard VAT')),
-                            DropdownMenuItem(value: '0% Zero-Rated', child: Text('0% Zero-Rated')),
-                            DropdownMenuItem(value: 'Exempt', child: Text('VAT Exempt')),
+                            DropdownMenuItem<String>(value: '15% Standard', child: Text('15% Standard VAT')),
+                            DropdownMenuItem<String>(value: '0% Zero-Rated', child: Text('0% Zero-Rated')),
+                            DropdownMenuItem<String>(value: 'Exempt', child: Text('VAT Exempt')),
                           ],
                           onChanged: (v) {
-                            if (v != null) setState(() => supplyCategory = v);
+                            if (v != null) {
+                              setState(() => supplyCategory = v);
+                              _recalculateDefaultLinesIfAuto();
+                            }
                           },
                         ),
                       ),
@@ -418,27 +501,30 @@ class _SalesScreenState extends State<SalesScreen>
                           value: selectedWhtType,
                           decoration: const InputDecoration(labelText: 'WHT Rate Type', border: OutlineInputBorder()),
                           items: const [
-                            DropdownMenuItem(value: 'No WHT (0%)', child: Text('No WHT (0%)')),
-                            DropdownMenuItem(value: '3% WHT', child: Text('3% WHT (Licensed & TIN)')),
-                            DropdownMenuItem(value: '2% WHT', child: Text('2% WHT')),
-                            DropdownMenuItem(value: '30% WHT', child: Text('30% WHT (No License/TIN)')),
+                            DropdownMenuItem<String>(value: 'No WHT (0%)', child: Text('No WHT (0%)')),
+                            DropdownMenuItem<String>(value: '3% WHT', child: Text('3% WHT (Licensed & TIN)')),
+                            DropdownMenuItem<String>(value: '2% WHT', child: Text('2% WHT')),
+                            DropdownMenuItem<String>(value: '30% WHT', child: Text('30% WHT (No License/TIN)')),
                           ],
                           onChanged: (v) {
-                            if (v != null) setState(() => selectedWhtType = v);
+                            if (v != null) {
+                              setState(() => selectedWhtType = v);
+                              _recalculateDefaultLinesIfAuto();
+                            }
                           },
                         ),
                       ),
                     ],
                   ),
-                                   if (!isOrderMode) ...[
+                  if (!isOrderMode) ...[
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
                       value: paymentMethod,
                       decoration: const InputDecoration(labelText: 'Payment Terms', border: OutlineInputBorder()),
                       items: const [
-                        DropdownMenuItem(value: 'Cash', child: Text('Cash / Bank (On Cash Sale)')),
-                        DropdownMenuItem(value: 'Credit', child: Text('Credit (Accounts Receivable)')),
-                        DropdownMenuItem(value: 'Partial', child: Text('Partial Payment')),
+                        DropdownMenuItem<String>(value: 'Cash', child: Text('Cash / Bank (On Cash Sale)')),
+                        DropdownMenuItem<String>(value: 'Credit', child: Text('Credit (Accounts Receivable)')),
+                        DropdownMenuItem<String>(value: 'Partial', child: Text('Partial Payment')),
                       ],
                       onChanged: (v) {
                         if (v != null) {
@@ -458,66 +544,152 @@ class _SalesScreenState extends State<SalesScreen>
                         decoration: const InputDecoration(labelText: 'Amount Paid Now (ETB)', border: OutlineInputBorder()),
                       ),
                     ],
-                    const SizedBox(height: 12),
+                  ],
+                                    if (!isOrderMode) ...[
+                    const SizedBox(height: 14),
                     const Text(
-                      'General Ledger Account ID Mapping',
+                      'Journal Entry (Date [Calendar], Acc ID, Account, Dr Balance, Cr Balance)',
                       style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF17365D)),
                     ),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: _buildAccDropdown('Cash/Bank Account (Dr)', cashAccId, (v) => setState(() => cashAccId = v))),
-                        const SizedBox(width: 8),
-                        Expanded(child: _buildAccDropdown('Accounts Receivable (Dr)', arAccId, (v) => setState(() => arAccId = v))),
-                      ],
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        headingRowColor: WidgetStateProperty.all(const Color(0xFFE9EEF5)),
+                        columnSpacing: 10,
+                        columns: const [
+                          DataColumn(label: Text('Date')),
+                          DataColumn(label: Text('Acc ID')),
+                          DataColumn(label: Text('Account')),
+                          DataColumn(label: Text('Dr Balance'), numeric: true),
+                          DataColumn(label: Text('Cr Balance'), numeric: true),
+                          DataColumn(label: Text('')),
+                        ],
+                        rows: List.generate(journalGrid.length, (idx) {
+                          final row = journalGrid[idx];
+                          return DataRow(
+                            cells: [
+                              DataCell(
+                                SizedBox(
+                                  width: 124,
+                                  child: TextField(
+                                    controller: row.dateCtrl,
+                                    readOnly: true,
+                                    onTap: () => _pickRowDate(row.dateCtrl),
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
+                                      suffixIcon: Icon(Icons.calendar_month, size: 15),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                SizedBox(
+                                  width: 105,
+                                  child: DropdownButtonFormField<String>(
+                                    value: accounts.any((a) => a['account_id'].toString() == row.accountId) ? row.accountId : null,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                                    hint: const Text('ID', style: TextStyle(fontSize: 12)),
+                                    items: accounts.map((a) {
+                                      final id = a['account_id'].toString();
+                                      return DropdownMenuItem<String>(value: id, child: Text(id, style: const TextStyle(fontSize: 12)));
+                                    }).toList(),
+                                    onChanged: (val) {
+                                      if (val == null) return;
+                                      final matched = accounts.firstWhere((a) => a['account_id'].toString() == val);
+                                      setState(() {
+                                        row.accountId = val;
+                                        row.accountName = matched['account_name'].toString();
+                                      });
+                                      _addNewRowIfLast(idx);
+                                    },
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                SizedBox(
+                                  width: 195,
+                                  child: DropdownButtonFormField<String>(
+                                    value: accounts.any((a) => a['account_id'].toString() == row.accountId) ? row.accountId : null,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                                    hint: const Text('Account', style: TextStyle(fontSize: 12)),
+                                    items: accounts.map((a) {
+                                      final id = a['account_id'].toString();
+                                      return DropdownMenuItem<String>(
+                                        value: id,
+                                        child: Text(a['account_name'].toString(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                                      );
+                                    }).toList(),
+                                    onChanged: (val) {
+                                      if (val == null) return;
+                                      final matched = accounts.firstWhere((a) => a['account_id'].toString() == val);
+                                      setState(() {
+                                        row.accountId = val;
+                                        row.accountName = matched['account_name'].toString();
+                                      });
+                                      _addNewRowIfLast(idx);
+                                    },
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                SizedBox(
+                                  width: 110,
+                                  child: TextField(
+                                    controller: row.drCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    onChanged: (_) => setState(() {}),
+                                    onSubmitted: (_) => _addNewRowIfLast(idx),
+                                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: '0.00'),
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                SizedBox(
+                                  width: 110,
+                                  child: TextField(
+                                    controller: row.crCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    onChanged: (_) => setState(() {}),
+                                    onSubmitted: (_) => _addNewRowIfLast(idx),
+                                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: '0.00'),
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                IconButton(
+                                  icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 18),
+                                  onPressed: journalGrid.length <= 2
+                                      ? null
+                                      : () => setState(() {
+                                            journalGrid[idx].dispose();
+                                            journalGrid.removeAt(idx);
+                                          }),
+                                ),
+                              ),
+                            ],
+                          );
+                        }),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Expanded(child: _buildAccDropdown('Sales Revenue Account (Cr)', salesAccId, (v) => setState(() => salesAccId = v))),
-                        const SizedBox(width: 8),
-                        Expanded(child: _buildAccDropdown('Output VAT Account (Cr)', vatAccId, (v) => setState(() => vatAccId = v))),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: _buildAccDropdown('WHT Receivable (Dr)', whtRecAccId, (v) => setState(() => whtRecAccId = v))),
-                        const SizedBox(width: 8),
-                        Expanded(child: _buildAccDropdown('COGS Account (Dr)', cogsAccId, (v) => setState(() => cogsAccId = v))),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    _buildAccDropdown('Inventory Asset Account (Cr)', invAssetAccId, (v) => setState(() => invAssetAccId = v)),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'Additional Journal Line (Extra 1 Debit & 1 Credit)',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF17365D)),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(flex: 2, child: _buildAccDropdown('Extra Debit Account', extraDrAccId, (v) => setState(() => extraDrAccId = v))),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: extraDrAmtCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(labelText: 'Extra Dr Amt', border: OutlineInputBorder()),
-                          ),
+                        OutlinedButton.icon(
+                          onPressed: () => _addNewRowIfLast(journalGrid.length - 1),
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add Row (Enter)'),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(flex: 2, child: _buildAccDropdown('Extra Credit Account', extraCrAccId, (v) => setState(() => extraCrAccId = v))),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: extraCrAmtCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(labelText: 'Extra Cr Amt', border: OutlineInputBorder()),
+                        Text(
+                          'Dr: ${fmt.format(_gridTotalDr)} | Cr: ${fmt.format(_gridTotalCr)} | Diff: ${fmt.format((_gridTotalDr - _gridTotalCr).abs())}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            color: (_gridTotalDr - _gridTotalCr).abs() < 0.01 ? Colors.green.shade800 : Colors.red.shade800,
                           ),
                         ),
                       ],
@@ -535,7 +707,7 @@ class _SalesScreenState extends State<SalesScreen>
                         _summaryLine('Taxable / Base Amount:', _baseAmount),
                         _summaryLine('Output VAT (15%):', _vatAmount),
                         _summaryLine('Less: WHT (${_whtRate.toStringAsFixed(0)}%):', -_whtAmount),
-                        if (_computedCogs > 0) _summaryLine('Cost of Goods Sold (Unit Cost × Qty):', _computedCogs),
+                        if (_computedCogs > 0) _summaryLine('Auto COGS (Unit Cost × Sold Qty):', _computedCogs),
                         const Divider(),
                         _summaryLine(isOrderMode ? 'Total Sales Order:' : 'Net Invoice Receivable:', _netTotal, isBold: true),
                       ],
@@ -546,7 +718,7 @@ class _SalesScreenState extends State<SalesScreen>
                     height: 48,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF17365D),
+                                                backgroundColor: const Color(0xFF17365D),
                         foregroundColor: Colors.white,
                       ),
                       onPressed: isSaving ? null : () => _saveSalesDocument(isOrderMode: isOrderMode),
@@ -554,7 +726,7 @@ class _SalesScreenState extends State<SalesScreen>
                       label: Text(
                         isSaving
                             ? 'Saving...'
-                            : (isOrderMode ? 'SAVE SALES ORDER' : 'POST SALES INVOICE & GENERATE QR'),
+                            : (isOrderMode ? 'SAVE SALES ORDER' : 'POST TO GL LEDGER & PRINT INVOICE'),
                       ),
                     ),
                   ),
@@ -601,27 +773,6 @@ class _SalesScreenState extends State<SalesScreen>
     );
   }
 
-  Widget _buildAccDropdown(String label, String? currentVal, ValueChanged<String?> onChanged) {
-    return DropdownButtonFormField<String>(
-      value: accounts.any((a) => a['account_id'].toString() == currentVal) ? currentVal : null,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      ),
-      items: accounts.map((a) {
-        final id = a['account_id'].toString();
-        final name = a['account_name'].toString();
-        return DropdownMenuItem<String>(
-          value: id,
-          child: Text('$id - $name', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-        );
-      }).toList(),
-      onChanged: onChanged,
-    );
-  }
-
   Widget _summaryLine(String label, double val, {bool isBold = false}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
@@ -629,7 +780,7 @@ class _SalesScreenState extends State<SalesScreen>
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: TextStyle(fontWeight: isBold ? FontWeight.bold : FontWeight.normal)),
-                    Text('${fmt.format(val)} ETB', style: TextStyle(fontWeight: isBold ? FontWeight.bold : FontWeight.w600)),
+          Text('${fmt.format(val)} ETB', style: TextStyle(fontWeight: isBold ? FontWeight.bold : FontWeight.w600)),
         ],
       ),
     );
@@ -639,6 +790,13 @@ class _SalesScreenState extends State<SalesScreen>
     if (custNameCtrl.text.trim().isEmpty || _baseAmount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please enter Customer Name and valid Quantity/Price.')),
+      );
+      return;
+    }
+
+    if (!isOrderMode && (_gridTotalDr <= 0 || (_gridTotalDr - _gridTotalCr).abs() >= 0.01)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Journal Entry Dr Balance and Cr Balance must be equal before posting to GL.')),
       );
       return;
     }
@@ -655,6 +813,25 @@ class _SalesScreenState extends State<SalesScreen>
       final compTin = companyProfile?['tin']?.toString() ?? '0000000000';
       final qrData =
           'SELLER_TIN:$compTin|BUYER:${custNameCtrl.text.trim()}|BUYER_TIN:${custTinCtrl.text.trim()}|DOC:${invNoCtrl.text.trim()}|FS:${fsNoCtrl.text.trim()}|DATE:${dateCtrl.text}|BASE:${_baseAmount.toStringAsFixed(2)}|VAT:${_vatAmount.toStringAsFixed(2)}|WHT:${_whtAmount.toStringAsFixed(2)}|TOTAL:${_netTotal.toStringAsFixed(2)}';
+
+      final savedDocMap = {
+        'doc_date': dateCtrl.text.trim(),
+        'doc_type': isOrderMode ? 'Sales Order' : 'Sales Invoice',
+        'fs_no': fsNoCtrl.text.trim(),
+        'reference_no': invNoCtrl.text.trim(),
+        'party_name': custNameCtrl.text.trim(),
+        'party_tin': custTinCtrl.text.trim(),
+        'description': descCtrl.text.trim(),
+        'supply_category': supplyCategory,
+        'base_amount': _baseAmount,
+        'vat_amount': _vatAmount,
+        'wht_rate': _whtRate,
+        'wht_amount': _whtAmount,
+        'net_amount': _netTotal,
+        'paid_amount': paidNow,
+        'balance_due': balanceDue,
+        'qr_payload': qrData,
+      };
 
       await dbHelper.saveSourceDocument(
         docDate: dateCtrl.text.trim(),
@@ -687,111 +864,48 @@ class _SalesScreenState extends State<SalesScreen>
             'UPDATE inventory SET quantity_on_hand = quantity_on_hand - ? WHERE id = ?',
             [qtySold, selectedItemId],
           );
+          final matchedItem = items.firstWhere((i) => i['id'] == selectedItemId);
+          final cogsAcc = matchedItem['cogs_account_id']?.toString() ?? '5000';
+          final invAcc = matchedItem['inventory_account_id']?.toString() ?? '1103';
+          if (cogsVal > 0 && cogsAcc.isNotEmpty && invAcc.isNotEmpty) {
+            await dbHelper.postJournalLine(
+              date: dateCtrl.text.trim(),
+              referenceNo: invNoCtrl.text.trim(),
+              accountId: cogsAcc,
+              description: 'Cost of Goods Sold - ${descCtrl.text.trim()}',
+              debit: cogsVal,
+              sourceType: 'COGS',
+            );
+            await dbHelper.postJournalLine(
+              date: dateCtrl.text.trim(),
+              referenceNo: invNoCtrl.text.trim(),
+              accountId: invAcc,
+              description: 'Inventory Reduction - ${descCtrl.text.trim()}',
+              credit: cogsVal,
+              sourceType: 'COGS',
+            );
+          }
         }
 
-        if (paidNow > 0 && (cashAccId ?? '').isNotEmpty) {
+        for (final row in journalGrid) {
+          final dr = double.tryParse(row.drCtrl.text) ?? 0.0;
+          final cr = double.tryParse(row.crCtrl.text) ?? 0.0;
+          if ((row.accountId ?? '').isEmpty || (dr <= 0 && cr <= 0)) continue;
           await dbHelper.postJournalLine(
-            date: dateCtrl.text.trim(),
+            date: row.dateCtrl.text.trim(),
             referenceNo: invNoCtrl.text.trim(),
             fsNo: fsNoCtrl.text.trim(),
-            accountId: cashAccId!,
-            description: 'Sales Receipt - ${custNameCtrl.text.trim()}',
-            debit: paidNow,
-            sourceType: 'Sales',
-          );
-        }
-
-        if (balanceDue > 0 && (arAccId ?? '').isNotEmpty) {
-          await dbHelper.postJournalLine(
-            date: dateCtrl.text.trim(),
-            referenceNo: invNoCtrl.text.trim(),
-            fsNo: fsNoCtrl.text.trim(),
-            accountId: arAccId!,
-            description: 'Credit Sale - ${custNameCtrl.text.trim()}',
-            debit: balanceDue,
-            sourceType: 'Sales',
-          );
-        }
-
-        if (_whtAmount > 0 && (whtRecAccId ?? '').isNotEmpty) {
-          await dbHelper.postJournalLine(
-            date: dateCtrl.text.trim(),
-            referenceNo: invNoCtrl.text.trim(),
-            fsNo: fsNoCtrl.text.trim(),
-            accountId: whtRecAccId!,
-            description: 'WHT Withheld by ${custNameCtrl.text.trim()}',
-            debit: _whtAmount,
-            sourceType: 'Sales',
-          );
-        }
-
-        if (_baseAmount > 0 && (salesAccId ?? '').isNotEmpty) {
-          await dbHelper.postJournalLine(
-            date: dateCtrl.text.trim(),
-            referenceNo: invNoCtrl.text.trim(),
-            fsNo: fsNoCtrl.text.trim(),
-            accountId: salesAccId!,
-            description: 'Sales Revenue - ${custNameCtrl.text.trim()}',
-            credit: _baseAmount,
-            sourceType: 'Sales',
-          );
-        }
-
-        if (_vatAmount > 0 && (vatAccId ?? '').isNotEmpty) {
-          await dbHelper.postJournalLine(
-            date: dateCtrl.text.trim(),
-            referenceNo: invNoCtrl.text.trim(),
-            fsNo: fsNoCtrl.text.trim(),
-            accountId: vatAccId!,
-            description: 'Output VAT (15%) - ${invNoCtrl.text.trim()}',
-            credit: _vatAmount,
-            sourceType: 'Sales',
-          );
-        }
-
-        if (cogsVal > 0 && (cogsAccId ?? '').isNotEmpty && (invAssetAccId ?? '').isNotEmpty) {
-          await dbHelper.postJournalLine(
-            date: dateCtrl.text.trim(),
-            referenceNo: invNoCtrl.text.trim(),
-            accountId: cogsAccId!,
-            description: 'Cost of Goods Sold - ${descCtrl.text.trim()}',
-            debit: cogsVal,
-            sourceType: 'COGS',
-          );
-          await dbHelper.postJournalLine(
-            date: dateCtrl.text.trim(),
-            referenceNo: invNoCtrl.text.trim(),
-            accountId: invAssetAccId!,
-            description: 'Inventory Reduction - ${descCtrl.text.trim()}',
-            credit: cogsVal,
-            sourceType: 'COGS',
-          );
-        }
-
-        final extraDr = double.tryParse(extraDrAmtCtrl.text) ?? 0.0;
-        if (extraDr > 0 && (extraDrAccId ?? '').isNotEmpty) {
-          await dbHelper.postJournalLine(
-            date: dateCtrl.text.trim(),
-            referenceNo: invNoCtrl.text.trim(),
-            accountId: extraDrAccId!,
-            description: 'Additional Sales Debit - ${invNoCtrl.text.trim()}',
-            debit: extraDr,
-            sourceType: 'Sales',
-          );
-        }
-
-        final extraCr = double.tryParse(extraCrAmtCtrl.text) ?? 0.0;
-        if (extraCr > 0 && (extraCrAccId ?? '').isNotEmpty) {
-          await dbHelper.postJournalLine(
-            date: dateCtrl.text.trim(),
-            referenceNo: invNoCtrl.text.trim(),
-            accountId: extraCrAccId!,
-            description: 'Additional Sales Credit - ${invNoCtrl.text.trim()}',
-            credit: extraCr,
+            accountId: row.accountId!,
+            accountName: row.accountName,
+            description: 'Sales Invoice - ${custNameCtrl.text.trim()}',
+            debit: dr,
+            credit: cr,
             sourceType: 'Sales',
           );
         }
       }
+
+      await _printDocumentWithQr(savedDocMap, isExport: false);
 
       invNoCtrl.text = 'INV-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
       fsNoCtrl.clear();
@@ -799,22 +913,20 @@ class _SalesScreenState extends State<SalesScreen>
       qtyCtrl.text = '1';
       unitPriceCtrl.text = '0';
       paidCtrl.text = '0';
-      extraDrAmtCtrl.text = '0';
-      extraCrAmtCtrl.text = '0';
       selectedCustomerId = null;
       selectedCustomerRow = null;
 
       await _loadInitialData();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(isOrderMode ? 'Sales Order Saved!' : 'Sales Invoice & COGS Posted!')),
+        SnackBar(content: Text(isOrderMode ? 'Sales Order Saved!' : 'Sales Invoice Posted to GL!')),
       );
     } finally {
       if (mounted) setState(() => isSaving = false);
     }
   }
     // ===========================================================================
-  // TAB 3: RECEIVE MONEY (ACCOUNTS RECEIVABLE RECEIPTS)
+  // TAB 3: RECEIVE MONEY (CASH RECEIPT VOUCHER + 5-COLUMN JOURNAL GRID)
   // ===========================================================================
   Widget _buildReceiveMoneyTab() {
     final openInvoices = salesDocs.where((d) {
@@ -857,87 +969,310 @@ class _SalesScreenState extends State<SalesScreen>
     );
   }
 
-  void _showReceiveMoneyDialog(Map<String, dynamic> inv) {
+  Future<void> _showReceiveMoneyDialog(Map<String, dynamic> inv) async {
     final openDue = (inv['balance_due'] as num?)?.toDouble() ?? 0.0;
-    final recDateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final recDateCtrl = TextEditingController(text: today);
     final recNoCtrl = TextEditingController(text: 'RCP-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}');
     final amtCtrl = TextEditingController(text: openDue.toStringAsFixed(2));
-    String? selCashAcc = cashAccId;
-    String? selArAcc = arAccId;
 
+    final defCash = await dbHelper.getAppSetting('def_cust_cash_acc');
+    final defAr = await dbHelper.getAppSetting('def_cust_ar_acc');
+
+    String findName(String? id) {
+      if (id == null || id.isEmpty) return '';
+      final m = accounts.where((a) => a['account_id'].toString() == id).toList();
+      return m.isNotEmpty ? m.first['account_name'].toString() : '';
+    }
+
+    final List<_SalesJournalRow> recLines = [
+      _SalesJournalRow(defaultDate: today, accountId: defCash, accountName: findName(defCash), dr: openDue),
+      _SalesJournalRow(defaultDate: today, accountId: defAr, accountName: findName(defAr), cr: openDue),
+    ];
+
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text('Receive Money — ${inv['reference_no']}'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('Customer: ${inv['party_name']} (TIN: ${inv['party_tin'] ?? 'N/A'})'),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: recDateCtrl,
-                  decoration: const InputDecoration(labelText: 'Receipt Date (YYYY-MM-DD)', border: OutlineInputBorder()),
+        builder: (ctx, setDialogState) {
+          final totDr = recLines.fold(0.0, (s, r) => s + (double.tryParse(r.drCtrl.text) ?? 0.0));
+          final totCr = recLines.fold(0.0, (s, r) => s + (double.tryParse(r.crCtrl.text) ?? 0.0));
+          final balanced = totDr > 0 && (totDr - totCr).abs() < 0.01;
+
+          return AlertDialog(
+            title: Text('Cash Receipt Voucher — ${inv['reference_no']}'),
+            content: SizedBox(
+              width: 680,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Customer: ${inv['party_name']} (TIN: ${inv['party_tin'] ?? 'N/A'})'),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: recDateCtrl,
+                            readOnly: true,
+                            onTap: () async {
+                              final picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: DateTime.tryParse(recDateCtrl.text) ?? DateTime.now(),
+                                firstDate: DateTime(2000),
+                                lastDate: DateTime(2050),
+                              );
+                              if (picked != null) {
+                                setDialogState(() => recDateCtrl.text = DateFormat('yyyy-MM-dd').format(picked));
+                              }
+                            },
+                            decoration: const InputDecoration(
+                              labelText: 'Receipt Date',
+                              border: OutlineInputBorder(),
+                              suffixIcon: Icon(Icons.calendar_month),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: recNoCtrl,
+                            decoration: const InputDecoration(labelText: 'Cash Receipt Voucher No.', border: OutlineInputBorder()),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: amtCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (val) {
+                              final v = double.tryParse(val) ?? 0.0;
+                              setDialogState(() {
+                                if (recLines.isNotEmpty) recLines[0].drCtrl.text = v > 0 ? v.toStringAsFixed(2) : '';
+                                if (recLines.length >= 2) recLines[1].crCtrl.text = v > 0 ? v.toStringAsFixed(2) : '';
+                              });
+                            },
+                            decoration: const InputDecoration(labelText: 'Amount Received (ETB)', border: OutlineInputBorder()),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        headingRowColor: WidgetStateProperty.all(const Color(0xFFE9EEF5)),
+                        columnSpacing: 8,
+                        columns: const [
+                          DataColumn(label: Text('Date')),
+                          DataColumn(label: Text('Acc ID')),
+                          DataColumn(label: Text('Account')),
+                          DataColumn(label: Text('Dr Balance'), numeric: true),
+                          DataColumn(label: Text('Cr Balance'), numeric: true),
+                        ],
+                        rows: List.generate(recLines.length, (i) {
+                          final r = recLines[i];
+                          return DataRow(
+                            cells: [
+                              DataCell(
+                                SizedBox(
+                                  width: 115,
+                                  child: TextField(
+                                    controller: r.dateCtrl,
+                                    readOnly: true,
+                                    onTap: () async {
+                                      final pDate = await showDatePicker(
+                                        context: ctx,
+                                        initialDate: DateTime.tryParse(r.dateCtrl.text) ?? DateTime.now(),
+                                        firstDate: DateTime(2000),
+                                        lastDate: DateTime(2050),
+                                      );
+                                      if (pDate != null) setDialogState(() => r.dateCtrl.text = DateFormat('yyyy-MM-dd').format(pDate));
+                                    },
+                                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                SizedBox(
+                                  width: 95,
+                                  child: DropdownButtonFormField<String>(
+                                    value: accounts.any((a) => a['account_id'].toString() == r.accountId) ? r.accountId : null,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                                    items: accounts.map((a) {
+                                      final id = a['account_id'].toString();
+                                      return DropdownMenuItem<String>(value: id, child: Text(id, style: const TextStyle(fontSize: 12)));
+                                    }).toList(),
+                                    onChanged: (val) {
+                                      if (val == null) return;
+                                      final m = accounts.firstWhere((a) => a['account_id'].toString() == val);
+                                      setDialogState(() {
+                                        r.accountId = val;
+                                        r.accountName = m['account_name'].toString();
+                                        if (i == recLines.length - 1) recLines.add(_SalesJournalRow(defaultDate: recDateCtrl.text));
+                                      });
+                                    },
+                                  ),
+                                ),
+                              ),
+                                                            DataCell(
+                                SizedBox(
+                                  width: 170,
+                                  child: DropdownButtonFormField<String>(
+                                    value: accounts.any((a) => a['account_id'].toString() == r.accountId) ? r.accountId : null,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                                    items: accounts.map((a) {
+                                      final id = a['account_id'].toString();
+                                      return DropdownMenuItem<String>(
+                                        value: id,
+                                        child: Text(a['account_name'].toString(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                                      );
+                                    }).toList(),
+                                    onChanged: (val) {
+                                      if (val == null) return;
+                                      final m = accounts.firstWhere((a) => a['account_id'].toString() == val);
+                                      setDialogState(() {
+                                        r.accountId = val;
+                                        r.accountName = m['account_name'].toString();
+                                        if (i == recLines.length - 1) recLines.add(_SalesJournalRow(defaultDate: recDateCtrl.text));
+                                      });
+                                    },
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                SizedBox(
+                                  width: 95,
+                                  child: TextField(
+                                    controller: r.drCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    onChanged: (_) => setDialogState(() {}),
+                                    onSubmitted: (_) => setDialogState(() {
+                                      if (i == recLines.length - 1) recLines.add(_SalesJournalRow(defaultDate: recDateCtrl.text));
+                                    }),
+                                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                SizedBox(
+                                  width: 95,
+                                  child: TextField(
+                                    controller: r.crCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    onChanged: (_) => setDialogState(() {}),
+                                    onSubmitted: (_) => setDialogState(() {
+                                      if (i == recLines.length - 1) recLines.add(_SalesJournalRow(defaultDate: recDateCtrl.text));
+                                    }),
+                                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        }),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Total Dr: ${fmt.format(totDr)} | Total Cr: ${fmt.format(totCr)}',
+                      textAlign: TextAlign.right,
+                      style: TextStyle(fontWeight: FontWeight.bold, color: balanced ? Colors.green.shade800 : Colors.red.shade800),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: recNoCtrl,
-                  decoration: const InputDecoration(labelText: 'Cash Receipt No.', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: amtCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Amount Received (ETB)', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                _buildAccDropdown('Deposit To (Cash/Bank ID)', selCashAcc, (v) => setDialogState(() => selCashAcc = v)),
-                const SizedBox(height: 8),
-                _buildAccDropdown('Credit Account (AR ID)', selArAcc, (v) => setDialogState(() => selArAcc = v)),
-              ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                final amt = double.tryParse(amtCtrl.text) ?? 0.0;
-                if (amt <= 0 || (selCashAcc ?? '').isEmpty || (selArAcc ?? '').isEmpty) return;
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: !balanced
+                    ? null
+                    : () async {
+                        final amt = double.tryParse(amtCtrl.text) ?? 0.0;
+                        if (amt <= 0) return;
 
-                final compTin = companyProfile?['tin']?.toString() ?? '0000000000';
-                final qrData =
-                    'RECEIPT|SELLER_TIN:$compTin|CUSTOMER:${inv['party_name']}|TIN:${inv['party_tin'] ?? ''}|RCP:${recNoCtrl.text}|INV:${inv['reference_no']}|DATE:${recDateCtrl.text}|PAID:${amt.toStringAsFixed(2)}';
+                        final db = await dbHelper.database;
+                        final newPaid = ((inv['paid_amount'] as num?)?.toDouble() ?? 0.0) + amt;
+                        final newDue = (((inv['balance_due'] as num?)?.toDouble() ?? 0.0) - amt).clamp(0.0, double.infinity);
+                        await db.update('source_documents', {'paid_amount': newPaid, 'balance_due': newDue}, where: 'id = ?', whereArgs: [inv['id']]);
 
-                await dbHelper.recordCustomerReceipt(
-                  docId: inv['id'] as int,
-                  receiptDate: recDateCtrl.text.trim(),
-                  receiptNo: recNoCtrl.text.trim(),
-                  customerName: inv['party_name']?.toString() ?? '',
-                  customerTin: inv['party_tin']?.toString() ?? '',
-                  amount: amt,
-                  cashAccountId: selCashAcc!,
-                  arAccountId: selArAcc!,
-                  qrPayload: qrData,
-                );
+                        final compTin = companyProfile?['tin']?.toString() ?? '0000000000';
+                        final qrData =
+                            'CASH_RECEIPT_VOUCHER|SELLER_TIN:$compTin|CUSTOMER:${inv['party_name']}|TIN:${inv['party_tin'] ?? ''}|RCP:${recNoCtrl.text}|INV:${inv['reference_no']}|DATE:${recDateCtrl.text}|PAID:${amt.toStringAsFixed(2)}';
 
-                if (ctx.mounted) Navigator.pop(ctx);
-                await _loadInitialData();
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Customer Receipt Recorded & Posted to General Ledger!')),
-                );
-              },
-              child: const Text('Post Receipt'),
-            ),
-          ],
-        ),
+                        final receiptDoc = {
+                          'doc_date': recDateCtrl.text.trim(),
+                          'doc_type': 'Cash Receipt Voucher',
+                          'fs_no': inv['fs_no']?.toString() ?? '',
+                          'reference_no': recNoCtrl.text.trim(),
+                          'party_name': inv['party_name']?.toString() ?? '',
+                          'party_tin': inv['party_tin']?.toString() ?? '',
+                          'description': 'Cash Receipt for Invoice ${inv['reference_no']}',
+                          'supply_category': 'Receipt',
+                          'base_amount': amt,
+                          'vat_amount': 0.0,
+                          'wht_rate': 0.0,
+                          'wht_amount': 0.0,
+                          'net_amount': amt,
+                          'paid_amount': amt,
+                          'balance_due': newDue,
+                          'qr_payload': qrData,
+                        };
+
+                        await dbHelper.saveSourceDocument(
+                          docDate: recDateCtrl.text.trim(),
+                          docType: 'Cash Receipt Voucher',
+                          referenceNo: recNoCtrl.text.trim(),
+                          fsNo: inv['fs_no']?.toString() ?? '',
+                          partyName: inv['party_name']?.toString() ?? '',
+                          partyTin: inv['party_tin']?.toString() ?? '',
+                          description: 'Cash Receipt for Invoice ${inv['reference_no']}',
+                          netAmount: amt,
+                          paidAmount: amt,
+                          balanceDue: newDue,
+                          paymentMethod: 'Cash/Bank',
+                          qrPayload: qrData,
+                        );
+
+                        for (final line in recLines) {
+                          final dr = double.tryParse(line.drCtrl.text) ?? 0.0;
+                          final cr = double.tryParse(line.crCtrl.text) ?? 0.0;
+                          if ((line.accountId ?? '').isEmpty || (dr <= 0 && cr <= 0)) continue;
+                          await dbHelper.postJournalLine(
+                            date: line.dateCtrl.text.trim(),
+                            referenceNo: recNoCtrl.text.trim(),
+                            accountId: line.accountId!,
+                            accountName: line.accountName,
+                            description: 'Cash Receipt Voucher - ${inv['party_name']}',
+                            debit: dr,
+                            credit: cr,
+                            sourceType: 'Receipt',
+                          );
+                        }
+
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        await _printDocumentWithQr(receiptDoc, isExport: false);
+                        await _loadInitialData();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Cash Receipt Voucher Posted to GL & Printed!')),
+                        );
+                      },
+                child: const Text('Post to GL & Print Voucher'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
   // ===========================================================================
-  // DUAL-SIGN-OFF QR CODE PDF PRINT & EXPORT (WINDOWS & ANDROID)
+  // DUAL-SIGN-OFF QR CODE PDF PRINT & EXPORT (SALES INVOICE / RECEIPT VOUCHER)
   // ===========================================================================
   Future<void> _printDocumentWithQr(Map<String, dynamic> doc, {required bool isExport}) async {
     final pdf = pw.Document();
@@ -961,7 +1296,7 @@ class _SalesScreenState extends State<SalesScreen>
       pw.Page(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(28),
-        build: (context) => pw.Column(
+                build: (context) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
             pw.Row(
@@ -1015,7 +1350,7 @@ class _SalesScreenState extends State<SalesScreen>
             ),
             pw.SizedBox(height: 14),
             pw.TableHelper.fromTextArray(
-              headers: ['Description', 'VAT Category', 'Taxable Base', 'VAT (15%)', 'Total'],
+              headers: ['Description', 'Category', 'Taxable Base', 'VAT (15%)', 'Total'],
               data: [
                 [
                   doc['description']?.toString() ?? 'Goods / Services',
@@ -1025,7 +1360,7 @@ class _SalesScreenState extends State<SalesScreen>
                   fmt.format(baseAmt + vatAmt),
                 ],
               ],
-                            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10, color: PdfColors.white),
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10, color: PdfColors.white),
               headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF17365D)),
               cellStyle: const pw.TextStyle(fontSize: 10),
             ),
